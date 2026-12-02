@@ -1,0 +1,4 @@
+llm:
+  base-url: http://localhost:4000
+  model: agent-model
+  master-key: ${LITELLM_MASTER_KEY:}
