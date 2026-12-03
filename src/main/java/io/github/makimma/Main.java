@@ -7,6 +7,7 @@ import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.properties.LlmProperties;
 import io.github.makimma.tools.Tool;
 import io.github.makimma.tools.ToolResult;
+import io.github.makimma.tools.impl.EditFileTool;
 import io.github.makimma.tools.impl.ListTreeTool;
 import io.github.makimma.tools.impl.ReadFileTool;
 import org.springframework.boot.SpringApplication;
@@ -32,13 +33,13 @@ public class Main {
             var model = context.getBean(LlmProperties.class).getModel();
             var jsonMapper = context.getBean(JsonMapper.class);
             var workspace = Path.of(".");
-            var tools = Stream.of(new ReadFileTool(workspace), new ListTreeTool(workspace))
+            var tools = Stream.of(new ReadFileTool(workspace), new ListTreeTool(workspace), new EditFileTool(workspace))
                     .collect(Collectors.toUnmodifiableMap(tool -> tool.getDefinition().name(), Function.identity()));
             var definitions = tools.values().stream()
                     .map(tool -> new ChatCompletionRequest.FunctionTool("function", tool.getDefinition()))
                     .toList();
             var prompt = context.getEnvironment().getProperty(
-                    "agent.demo-prompt", "Вызови list_tree для каталога src с max_depth=2 и покажи результат"
+                    "agent.demo-prompt", ""
             );
 
             var messages = new ArrayList<ChatCompletionRequest.Message>();
@@ -61,7 +62,11 @@ public class Main {
                 messages.add(new ChatCompletionRequest.Message("tool", content, null, call.id()));
             }
 
-            var answer = client.complete(new ChatCompletionRequest(model, messages)).choices().getFirst().message();
+            var answer = client.complete(new ChatCompletionRequest(model, messages, definitions))
+                    .choices().getFirst().message();
+            if (answer.toolCalls() != null && !answer.toolCalls().isEmpty()) {
+                return;
+            }
             if (answer.content() == null) {
                 throw new LlmClientException("LiteLLM did not return a text answer after the tool results");
             }
