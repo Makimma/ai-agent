@@ -1,11 +1,17 @@
 package io.github.makimma.dto.responses;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.github.makimma.dto.ToolCall;
+
 import java.util.List;
 
 public record ChatCompletionResponse(List<Choice> choices) {
     public record Choice(Message message) {
     }
 
-    public record Message(String content) {
+    public record Message(String content, @JsonProperty("tool_calls") List<ToolCall> toolCalls) {
+        public Message(String content) {
+            this(content, null);
+        }
     }
 }
