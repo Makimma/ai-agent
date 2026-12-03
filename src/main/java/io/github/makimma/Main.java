@@ -2,6 +2,7 @@ package io.github.makimma;
 
 import io.github.makimma.agent.AgentRunner;
 import io.github.makimma.clients.llm.LlmClient;
+import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.properties.LlmProperties;
 import io.github.makimma.tools.impl.EditFileTool;
 import io.github.makimma.tools.impl.ListTreeTool;
@@ -11,7 +12,10 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -22,9 +26,6 @@ public class Main {
         try (var context = SpringApplication.run(Main.class, args)) {
             var environment = context.getEnvironment();
             var prompt = environment.getProperty("agent.demo-prompt");
-            if (prompt == null || prompt.isBlank()) {
-                throw new IllegalArgumentException("Set a non-blank --agent.demo-prompt before running the agent.");
-            }
             var client = context.getBean(LlmClient.class);
             var model = context.getBean(LlmProperties.class).getModel();
             var jsonMapper = context.getBean(JsonMapper.class);
@@ -32,7 +33,40 @@ public class Main {
             var tools = List.of(new ReadFileTool(workspace), new ListTreeTool(workspace), new EditFileTool(workspace));
             int maxToolRounds = environment.getProperty("agent.max-tool-rounds", Integer.class, 8);
             var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds);
-            System.out.println(runner.run(prompt));
+            if (prompt == null) {
+                runInteractive(runner);
+            } else {
+                System.out.println(runner.run(prompt));
+            }
+        }
+    }
+
+    private static void runInteractive(AgentRunner runner) throws IOException {
+        var console = System.console();
+        var input = console != null && console.isTerminal()
+                ? new BufferedReader(console.reader())
+                : new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+
+        while (true) {
+            System.out.print("User> ");
+            System.out.flush();
+            String prompt = input.readLine();
+            if (prompt == null) {
+                System.out.println();
+                return;
+            }
+            if ("/exit".equals(prompt.strip())) {
+                return;
+            }
+            if (prompt.isBlank()) {
+                continue;
+            }
+
+            try {
+                System.out.println(runner.run(prompt));
+            } catch (LlmClientException | IllegalStateException ex) {
+                System.err.println("Error: " + ex.getMessage());
+            }
         }
     }
 }
