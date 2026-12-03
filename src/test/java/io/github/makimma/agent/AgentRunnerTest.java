@@ -1,0 +1,165 @@
+package io.github.makimma.agent;
+
+import io.github.makimma.clients.llm.LlmClient;
+import io.github.makimma.dto.ToolCall;
+import io.github.makimma.dto.requests.ChatCompletionRequest;
+import io.github.makimma.dto.requests.ChatCompletionRequest.Message;
+import io.github.makimma.dto.responses.ChatCompletionResponse;
+import io.github.makimma.dto.responses.ChatCompletionResponse.Choice;
+import io.github.makimma.exceptions.LlmClientException;
+import io.github.makimma.tools.Tool;
+import io.github.makimma.tools.impl.EditFileTool;
+import io.github.makimma.tools.impl.ReadFileTool;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class AgentRunnerTest {
+    private static final String ORIGINAL = "# Old title\n";
+    private static final String UPDATED = "# New title\n";
+    private static final String READ_ARGS = """
+            {"path":"notes.md"}
+            """;
+    private static final String EDIT_ARGS = """
+            {"path":"notes.md","old_text":"# Old title","new_text":"# New title"}
+            """;
+
+    @TempDir
+    Path workspace;
+
+    private final List<ChatCompletionRequest> requests = new ArrayList<>();
+
+    @Test
+    void returnsDirectTextAnswer() {
+        var runner = runner(1, List.of(), text("Direct answer"));
+
+        assertThat(runner.run("Hello")).isEqualTo("Direct answer");
+        assertThat(requests).hasSize(1);
+        assertThat(requests.getFirst().messages()).containsExactly(new Message("user", "Hello"));
+    }
+
+    @Test
+    void readsAndEditsFileInSeparateRounds() throws IOException {
+        Path file = Files.writeString(workspace.resolve("notes.md"), ORIGINAL);
+        var read = toolCall("read-1", "read_file", READ_ARGS);
+        var edit = toolCall("edit-1", "edit_file", EDIT_ARGS);
+        var runner = runner(2, fileTools(), calls(read), calls(edit), text("Title changed"));
+        String prompt = "Read notes.md and rename its title.";
+
+        assertThat(runner.run(prompt)).isEqualTo("Title changed");
+        assertThat(Files.readString(file)).isEqualTo(UPDATED);
+        assertThat(requests).hasSize(3);
+        for (var request : requests) {
+            assertThat(request.tools()).extracting(tool -> tool.function().name())
+                    .containsExactly("read_file", "edit_file");
+        }
+        assertThat(requests.get(1).messages()).containsExactly(
+                new Message("user", prompt),
+                new Message("assistant", null, List.of(read), null),
+                new Message("tool", ORIGINAL, null, "read-1")
+        );
+        assertThat(requests.get(2).messages()).startsWith(requests.get(1).messages().toArray(Message[]::new))
+                .endsWith(new Message("assistant", null, List.of(edit), null),
+                        new Message("tool", "Replaced one occurrence in the file.", null, "edit-1"));
+    }
+
+    @Test
+    void reportsEachResultInABatchUsingItsOwnCallId() throws IOException {
+        Files.writeString(workspace.resolve("notes.md"), ORIGINAL);
+        var batch = calls(
+                toolCall("ok", "read_file", READ_ARGS),
+                toolCall("unknown", "unknown_tool", "{}"),
+                toolCall("invalid-json", "read_file", READ_ARGS + "{}"),
+                toolCall("missing-file", "read_file", "{\"path\":\"missing.md\"}")
+        );
+        var runner = runner(1, fileTools(), batch, text("Results received"));
+
+        assertThat(runner.run("Read these files.")).isEqualTo("Results received");
+        assertThat(requests).hasSize(2);
+        assertThat(requests.get(1).messages()).endsWith(
+                new Message("tool", ORIGINAL, null, "ok"),
+                new Message("tool", "Error: Unsupported tool call.", null, "unknown"),
+                new Message("tool", "Error: Tool arguments must be a valid JSON object.", null, "invalid-json"),
+                new Message("tool", "Error: The requested file was not found.", null, "missing-file")
+        );
+    }
+
+    @Test
+    void stopsBeforeExecutingBatchBeyondTheLimit() throws IOException {
+        Path file = Files.writeString(workspace.resolve("notes.md"), ORIGINAL);
+        var runner = runner(1, fileTools(), calls(toolCall("read-1", "read_file", READ_ARGS)),
+                calls(toolCall("edit-1", "edit_file", EDIT_ARGS)));
+
+        assertThatThrownBy(() -> runner.run("Read and edit the file."))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Tool round limit reached (1).");
+        assertThat(requests).hasSize(2);
+        assertThat(requests.get(1).messages()).endsWith(new Message("tool", ORIGINAL, null, "read-1"));
+        assertThat(Files.readString(file)).isEqualTo(ORIGINAL);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "edit-1"})
+    void rejectsWholeBatchIfAnyCallIdIsInvalid(String invalidId) throws IOException {
+        Path file = Files.writeString(workspace.resolve("notes.md"), ORIGINAL);
+        var batch = calls(toolCall("edit-1", "edit_file", EDIT_ARGS), toolCall(invalidId, "read_file", READ_ARGS));
+        var runner = runner(1, fileTools(), batch);
+
+        assertThatThrownBy(() -> runner.run("Edit the file."))
+                .isInstanceOf(LlmClientException.class)
+                .hasMessageContaining("tool call");
+        assertThat(requests).hasSize(1);
+        assertThat(Files.readString(file)).isEqualTo(ORIGINAL);
+    }
+
+    @Test
+    void rejectsBlankPromptBeforeSendingARequest() {
+        var runner = runner(1, List.of());
+
+        assertThatThrownBy(() -> runner.run(" "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("prompt");
+        assertThat(requests).isEmpty();
+    }
+
+    private List<Tool> fileTools() throws IOException {
+        return List.of(new ReadFileTool(workspace), new EditFileTool(workspace));
+    }
+
+    private AgentRunner runner(int maxRounds, List<Tool> tools, ChatCompletionResponse... responses) {
+        var pending = new ArrayDeque<>(List.of(responses));
+        var client = new LlmClient(request -> {
+            requests.add(request);
+            return pending.removeFirst();
+        });
+        return new AgentRunner(client, "agent-model", JsonMapper.builder().build(), tools, maxRounds);
+    }
+
+    private static ToolCall toolCall(String id, String name, String arguments) {
+        return new ToolCall(id, "function", new ToolCall.FunctionCall(name, arguments));
+    }
+
+    private static ChatCompletionResponse calls(ToolCall... calls) {
+        return new ChatCompletionResponse(List.of(new Choice(
+                new ChatCompletionResponse.Message(null, List.of(calls))
+        )));
+    }
+
+    private static ChatCompletionResponse text(String content) {
+        return new ChatCompletionResponse(List.of(new Choice(new ChatCompletionResponse.Message(content))));
+    }
+}
