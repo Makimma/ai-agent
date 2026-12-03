@@ -17,20 +17,16 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
-import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 
 public class ReadFileTool implements Tool {
     private static final int MAX_FILE_BYTES = 64 * 1024;
 
-    private final Path workspace;
+    private final WorkspacePaths workspace;
 
     public ReadFileTool(Path workspace) throws IOException {
-        this.workspace = workspace.toRealPath();
-        if (!Files.isDirectory(this.workspace)) {
-            throw new NotDirectoryException(this.workspace.toString());
-        }
+        this.workspace = new WorkspacePaths(workspace);
     }
 
     @Override
@@ -59,21 +55,7 @@ public class ReadFileTool implements Tool {
         }
 
         try {
-            Path relativePath = workspace.getFileSystem().getPath(pathArgument.stringValue());
-            if (relativePath.getRoot() != null) {
-                return ToolResult.failure("The 'path' argument must be relative to the workspace.");
-            }
-
-            Path path = workspace.resolve(relativePath).normalize();
-            if (!path.startsWith(workspace)) {
-                return ToolResult.failure("The requested path is outside the workspace.");
-            }
-
-            Path realPath = path.toRealPath();
-            if (!realPath.startsWith(workspace)) {
-                return ToolResult.failure("The requested path is outside the workspace.");
-            }
-
+            Path realPath = workspace.resolveExisting(pathArgument.stringValue());
             BasicFileAttributes attributes = Files.readAttributes(
                     realPath, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
             );
@@ -92,6 +74,8 @@ public class ReadFileTool implements Tool {
             }
         } catch (InvalidPathException ex) {
             return ToolResult.failure("The 'path' argument is not a valid file path.");
+        } catch (IllegalArgumentException ex) {
+            return ToolResult.failure(ex.getMessage());
         } catch (NoSuchFileException ex) {
             return ToolResult.failure("The requested file was not found.");
         } catch (AccessDeniedException ex) {
