@@ -2,3 +2,8 @@ llm:
   base-url: http://localhost:4000
   model: agent-model
   master-key: ${LITELLM_MASTER_KEY:}
+
+mcp:
+  servers:
+    test:
+      url: http://127.0.0.1:8081/mcp
