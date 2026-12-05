@@ -10,10 +10,12 @@ import io.github.makimma.tools.Tool;
 import io.github.makimma.tools.ToolResult;
 import io.github.makimma.tools.impl.AgentsMdLoader;
 import io.github.makimma.tools.impl.AgentsMdLoader.Instruction;
+import io.github.makimma.tools.impl.SkillsMdLoader;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectReader;
+import tools.jackson.databind.ObjectWriter;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -33,13 +35,15 @@ public final class AgentRunner {
     private final LlmClient client;
     private final String model;
     private final ObjectReader argumentsReader;
+    private final ObjectWriter skillCatalogWriter;
     private final Map<String, Tool> toolsByName;
     private final List<FunctionTool> definitions;
     private final int maxToolRounds;
     private final AgentsMdLoader agentsMdLoader;
+    private final SkillsMdLoader skillsMdLoader;
 
     public AgentRunner(LlmClient client, String model, JsonMapper jsonMapper, List<Tool> tools, int maxToolRounds,
-                       AgentsMdLoader agentsMdLoader) {
+                       AgentsMdLoader agentsMdLoader, SkillsMdLoader skillsMdLoader) {
         if (maxToolRounds < 1) {
             throw new IllegalArgumentException("The maximum number of tool rounds must be at least one.");
         }
@@ -47,8 +51,10 @@ public final class AgentRunner {
         this.client = client;
         this.model = model;
         this.argumentsReader = jsonMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        this.skillCatalogWriter = jsonMapper.writer();
         this.maxToolRounds = maxToolRounds;
         this.agentsMdLoader = agentsMdLoader;
+        this.skillsMdLoader = skillsMdLoader;
 
         var registry = new HashMap<String, Tool>();
         var toolDefinitions = new ArrayList<FunctionTool>();
@@ -72,10 +78,12 @@ public final class AgentRunner {
         var callIds = new HashSet<String>();
         var rootInstruction = agentsMdLoader.loadRoot();
         var activeInstructions = rootInstruction.stream().toList();
+        var skills = skillsMdLoader.discover();
+        String skillCatalog = skills.isEmpty() ? "" : skillCatalogWriter.writeValueAsString(skills);
         messages.add(new Message("user", prompt));
 
         for (int completedRounds = 0; ; completedRounds++) {
-            var request = new ChatCompletionRequest(model, requestMessages(messages, activeInstructions),
+            var request = new ChatCompletionRequest(model, requestMessages(messages, activeInstructions, skillCatalog),
                     definitions.isEmpty() ? null : definitions);
             var choice = client.complete(request).choices().getFirst();
             if (choice == null || choice.message() == null) {
@@ -108,21 +116,33 @@ public final class AgentRunner {
         }
     }
 
-    private static List<Message> requestMessages(List<Message> history, List<Instruction> instructions) {
-        if (instructions.isEmpty()) {
+    private static List<Message> requestMessages(List<Message> history, List<Instruction> instructions,
+                                                 String skillCatalog) {
+        if (instructions.isEmpty() && skillCatalog.isEmpty()) {
             return List.copyOf(history);
         }
 
-        var content = new StringBuilder("""
-                Apply each AGENTS.md instruction only within its listed directory and descendants.
-                If applicable instructions conflict, follow the one closest to the target.
-                Explicit user instructions take precedence over workspace instructions.
-                """);
-        for (var instruction : instructions) {
-            var directory = instruction.directory().toString();
-            content.append("\nInstructions from ").append(instruction.source())
-                    .append(" for directory ").append(directory.isEmpty() ? "." : directory)
-                    .append("\n").append(instruction.content()).append("\n");
+        var content = new StringBuilder();
+        if (!instructions.isEmpty()) {
+            content.append("""
+                    Apply each AGENTS.md instruction only within its listed directory and descendants.
+                    If applicable instructions conflict, follow the one closest to the target.
+                    Explicit user instructions take precedence over workspace instructions.
+                    """);
+            for (var instruction : instructions) {
+                var directory = instruction.directory().toString();
+                content.append("\nInstructions from ").append(instruction.source())
+                        .append(" for directory ").append(directory.isEmpty() ? "." : directory)
+                        .append("\n").append(instruction.content()).append("\n");
+            }
+        }
+        if (!skillCatalog.isEmpty()) {
+            content.append('\n').append("""
+                    Available project skills
+                    Select a skill when its description fits the task or the user asks for it by name.
+                    Use read_file with the listed path to load its SKILL.md before using the skill.
+                    Resolve any referenced resources relative to that skill's directory and read them as needed.
+                    """).append(skillCatalog);
         }
 
         var requestMessages = new ArrayList<Message>();

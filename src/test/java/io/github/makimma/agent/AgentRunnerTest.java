@@ -13,6 +13,7 @@ import io.github.makimma.tools.impl.AgentsMdLoader;
 import io.github.makimma.tools.impl.EditFileTool;
 import io.github.makimma.tools.impl.ListTreeTool;
 import io.github.makimma.tools.impl.ReadFileTool;
+import io.github.makimma.tools.impl.SkillsMdLoader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -223,6 +224,65 @@ class AgentRunnerTest {
         assertThat(result.content()).contains("Could not read workspace instructions", "AGENTS.md");
     }
 
+    @Test
+    void disclosesSkillMetadataBeforeLoadingTheSelectedSkillAndItsReference() throws IOException {
+        Files.writeString(workspace.resolve("AGENTS.md"), "Root project rules");
+        Path source = Files.createDirectory(workspace.resolve("src"));
+        Files.writeString(source.resolve("AGENTS.md"), "Source directory rules");
+        Path notes = Files.writeString(source.resolve("notes.md"), ORIGINAL);
+        Path skills = Files.createDirectories(workspace.resolve(".agents/skills"));
+
+        Path workflow = Files.createDirectories(skills.resolve("title-workflow/references"));
+        String skill = """
+                ---
+                name: title-workflow
+                description: Update project headings.
+                ---
+                Follow the instructions in references/title.md.
+                """;
+        Files.writeString(workflow.getParent().resolve("SKILL.md"), skill);
+        String reference = "Use # New title as the replacement heading.";
+        Files.writeString(workflow.resolve("title.md"), reference);
+        Files.writeString(Files.createDirectory(skills.resolve("code-review")).resolve("SKILL.md"), """
+                ---
+                name: code-review
+                description: Review files for bugs.
+                ---
+                Unselected skill body.
+                """);
+        Files.writeString(Files.createDirectory(skills.resolve("broken")).resolve("SKILL.md"), """
+                ---
+                name: broken
+                description: [invalid YAML
+                ---
+                Broken skill body.
+                """);
+
+        var runner = runner(4, fileTools(),
+                calls(toolCall("skill", "read_file", "{\"path\":\".agents/skills/title-workflow/SKILL.md\"}")),
+                calls(toolCall("reference", "read_file",
+                        "{\"path\":\".agents/skills/title-workflow/references/title.md\"}")),
+                calls(toolCall("read", "read_file", "{\"path\":\"src/notes.md\"}")),
+                calls(toolCall("edit", "edit_file", EDIT_ARGS.replace("notes.md", "src/notes.md"))),
+                text("Title changed"));
+
+        assertThat(runner.run("Update the heading of src/notes.md using the matching skill."))
+                .isEqualTo("Title changed");
+        assertThat(requests).hasSize(5);
+        for (var request : requests) {
+            assertThat(request.messages().getFirst().role()).isEqualTo("system");
+            assertThat(request.messages().getFirst().content())
+                    .contains("Root project rules", "title-workflow", "Update project headings.",
+                            ".agents/skills/title-workflow/SKILL.md", "code-review", "Review files for bugs.")
+                    .doesNotContain("Follow the instructions in references/title.md.", "Unselected skill body.",
+                            "Broken skill body.", "\"name\":\"broken\"", reference);
+        }
+        assertThat(requests.get(1).messages().getLast()).isEqualTo(new Message("tool", skill, null, "skill"));
+        assertThat(requests.get(2).messages().getLast()).isEqualTo(new Message("tool", reference, null, "reference"));
+        assertThat(requests.get(3).messages().getFirst().content()).contains("Source directory rules");
+        assertThat(notes).hasContent(UPDATED);
+    }
+
     private List<Tool> fileTools() throws IOException {
         return List.of(new ReadFileTool(workspace), new EditFileTool(workspace));
     }
@@ -238,7 +298,7 @@ class AgentRunnerTest {
             return gateway.complete(request);
         });
         return new AgentRunner(client, "agent-model", JsonMapper.builder().build(), tools, maxRounds,
-                new AgentsMdLoader(workspace));
+                new AgentsMdLoader(workspace), new SkillsMdLoader(workspace));
     }
 
     private static ToolCall toolCall(String id, String name, String arguments) {
