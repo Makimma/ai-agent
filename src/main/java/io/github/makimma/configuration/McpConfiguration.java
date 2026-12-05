@@ -18,7 +18,7 @@ public class McpConfiguration {
         requestFactory.setReadTimeout(10_000);
         var restClient = RestClient.builder()
                 .requestFactory(requestFactory)
-                // Preserve JSON-RPC error details for McpClient to read.
+                // Preserve the response body so the reader can extract JSON-RPC errors.
                 .defaultStatusHandler(HttpStatusCode::isError, (request, response) -> {})
                 .build();
         return HttpServiceProxyFactory
