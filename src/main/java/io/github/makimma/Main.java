@@ -4,6 +4,7 @@ import io.github.makimma.agent.AgentRunner;
 import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.properties.LlmProperties;
+import io.github.makimma.tools.impl.AgentsMdLoader;
 import io.github.makimma.tools.impl.EditFileTool;
 import io.github.makimma.tools.impl.ListTreeTool;
 import io.github.makimma.tools.impl.ReadFileTool;
@@ -32,7 +33,7 @@ public class Main {
             var workspace = Path.of(".");
             var tools = List.of(new ReadFileTool(workspace), new ListTreeTool(workspace), new EditFileTool(workspace));
             int maxToolRounds = environment.getProperty("agent.max-tool-rounds", Integer.class, 8);
-            var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds);
+            var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds, new AgentsMdLoader(workspace));
             if (prompt == null) {
                 runInteractive(runner);
             } else {

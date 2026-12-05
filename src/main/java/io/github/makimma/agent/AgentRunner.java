@@ -8,15 +8,23 @@ import io.github.makimma.dto.requests.ChatCompletionRequest.Message;
 import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.tools.Tool;
 import io.github.makimma.tools.ToolResult;
+import io.github.makimma.tools.impl.AgentsMdLoader;
+import io.github.makimma.tools.impl.AgentsMdLoader.Instruction;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectReader;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,8 +36,10 @@ public final class AgentRunner {
     private final Map<String, Tool> toolsByName;
     private final List<FunctionTool> definitions;
     private final int maxToolRounds;
+    private final AgentsMdLoader agentsMdLoader;
 
-    public AgentRunner(LlmClient client, String model, JsonMapper jsonMapper, List<Tool> tools, int maxToolRounds) {
+    public AgentRunner(LlmClient client, String model, JsonMapper jsonMapper, List<Tool> tools, int maxToolRounds,
+                       AgentsMdLoader agentsMdLoader) {
         if (maxToolRounds < 1) {
             throw new IllegalArgumentException("The maximum number of tool rounds must be at least one.");
         }
@@ -38,6 +48,7 @@ public final class AgentRunner {
         this.model = model;
         this.argumentsReader = jsonMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.maxToolRounds = maxToolRounds;
+        this.agentsMdLoader = agentsMdLoader;
 
         var registry = new HashMap<String, Tool>();
         var toolDefinitions = new ArrayList<FunctionTool>();
@@ -59,10 +70,12 @@ public final class AgentRunner {
 
         var messages = new ArrayList<Message>();
         var callIds = new HashSet<String>();
+        var rootInstruction = agentsMdLoader.loadRoot();
+        var activeInstructions = rootInstruction.stream().toList();
         messages.add(new Message("user", prompt));
 
         for (int completedRounds = 0; ; completedRounds++) {
-            var request = new ChatCompletionRequest(model, List.copyOf(messages),
+            var request = new ChatCompletionRequest(model, requestMessages(messages, activeInstructions),
                     definitions.isEmpty() ? null : definitions);
             var choice = client.complete(request).choices().getFirst();
             if (choice == null || choice.message() == null) {
@@ -84,12 +97,38 @@ public final class AgentRunner {
 
             validateCallIds(calls, callIds);
             messages.add(new Message("assistant", assistant.content(), List.copyOf(calls), null));
+            var nextInstructions = new LinkedHashMap<Path, Instruction>();
+            rootInstruction.ifPresent(instruction -> nextInstructions.put(instruction.source(), instruction));
             for (var call : calls) {
-                var result = executeTool(call);
+                var result = executeTool(call, activeInstructions, nextInstructions);
                 String content = result.success() ? result.content() : "Error: " + result.content();
                 messages.add(new Message("tool", content, null, call.id()));
             }
+            activeInstructions = List.copyOf(nextInstructions.values());
         }
+    }
+
+    private static List<Message> requestMessages(List<Message> history, List<Instruction> instructions) {
+        if (instructions.isEmpty()) {
+            return List.copyOf(history);
+        }
+
+        var content = new StringBuilder("""
+                Apply each AGENTS.md instruction only within its listed directory and descendants.
+                If applicable instructions conflict, follow the one closest to the target.
+                Explicit user instructions take precedence over workspace instructions.
+                """);
+        for (var instruction : instructions) {
+            var directory = instruction.directory().toString();
+            content.append("\nInstructions from ").append(instruction.source())
+                    .append(" for directory ").append(directory.isEmpty() ? "." : directory)
+                    .append("\n").append(instruction.content()).append("\n");
+        }
+
+        var requestMessages = new ArrayList<Message>();
+        requestMessages.add(new Message("system", content.toString()));
+        requestMessages.addAll(history);
+        return List.copyOf(requestMessages);
     }
 
     private static void validateCallIds(List<ToolCall> calls, Set<String> callIds) {
@@ -103,7 +142,8 @@ public final class AgentRunner {
         }
     }
 
-    private ToolResult executeTool(ToolCall call) {
+    private ToolResult executeTool(ToolCall call, List<Instruction> activeInstructions,
+                                   Map<Path, Instruction> nextInstructions) {
         var function = call.function();
         if (!"function".equals(call.type()) || function == null || function.name() == null) {
             return ToolResult.failure("Unsupported tool call.");
@@ -124,6 +164,48 @@ public final class AgentRunner {
         }
         if (arguments == null || !arguments.isObject()) {
             return ToolResult.failure("Tool arguments must be a valid JSON object.");
+        }
+        return switch (function.name()) {
+            case "read_file", "edit_file", "list_tree" ->
+                    executeFileTool(tool, function.name(), arguments, activeInstructions, nextInstructions);
+            default -> tool.execute(arguments);
+        };
+    }
+
+    private ToolResult executeFileTool(Tool tool, String name, JsonNode arguments,
+                                       List<Instruction> activeInstructions, Map<Path, Instruction> nextInstructions) {
+        var pathArgument = arguments.get("path");
+        boolean listing = "list_tree".equals(name);
+        String path;
+        if (listing && pathArgument == null) {
+            path = ".";
+        } else if (pathArgument != null && pathArgument.isString() && !pathArgument.stringValue().isBlank()) {
+            path = pathArgument.stringValue();
+        } else {
+            return tool.execute(arguments);
+        }
+
+        String targetType = listing ? "directory" : "file";
+        List<Instruction> scopedInstructions;
+        try {
+            scopedInstructions = agentsMdLoader.loadNested(path);
+        } catch (InvalidPathException ex) {
+            return ToolResult.failure("The 'path' argument is not a valid " + targetType + " path.");
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            return ToolResult.failure(ex.getMessage());
+        } catch (NoSuchFileException ex) {
+            return ToolResult.failure("The requested " + targetType + " was not found.");
+        } catch (AccessDeniedException ex) {
+            return ToolResult.failure("Access to the requested " + targetType + " was denied.");
+        } catch (IOException ex) {
+            return ToolResult.failure("Could not resolve the requested " + targetType + ".");
+        }
+
+        for (var instruction : scopedInstructions) {
+            nextInstructions.put(instruction.source(), instruction);
+        }
+        if ("edit_file".equals(name) && !activeInstructions.containsAll(scopedInstructions)) {
+            return ToolResult.failure("Edit deferred. Review the AGENTS.md instructions for this path and retry if appropriate.");
         }
         return tool.execute(arguments);
     }

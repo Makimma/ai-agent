@@ -1,5 +1,6 @@
 package io.github.makimma.agent;
 
+import io.github.makimma.clients.llm.LiteLlmApi;
 import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.dto.ToolCall;
 import io.github.makimma.dto.requests.ChatCompletionRequest;
@@ -8,7 +9,9 @@ import io.github.makimma.dto.responses.ChatCompletionResponse;
 import io.github.makimma.dto.responses.ChatCompletionResponse.Choice;
 import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.tools.Tool;
+import io.github.makimma.tools.impl.AgentsMdLoader;
 import io.github.makimma.tools.impl.EditFileTool;
+import io.github.makimma.tools.impl.ListTreeTool;
 import io.github.makimma.tools.impl.ReadFileTool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,7 +46,7 @@ class AgentRunnerTest {
     private final List<ChatCompletionRequest> requests = new ArrayList<>();
 
     @Test
-    void returnsDirectTextAnswer() {
+    void returnsDirectTextAnswer() throws IOException {
         var runner = runner(1, List.of(), text("Direct answer"));
 
         assertThat(runner.run("Hello")).isEqualTo("Direct answer");
@@ -127,7 +130,7 @@ class AgentRunnerTest {
     }
 
     @Test
-    void rejectsBlankPromptBeforeSendingARequest() {
+    void rejectsBlankPromptBeforeSendingARequest() throws IOException {
         var runner = runner(1, List.of());
 
         assertThatThrownBy(() -> runner.run(" "))
@@ -136,17 +139,106 @@ class AgentRunnerTest {
         assertThat(requests).isEmpty();
     }
 
+    @Test
+    void includesRootInstructionsBeforeTheUserPrompt() throws IOException {
+        Files.writeString(workspace.resolve("AGENTS.md"), "Use root project conventions.");
+        var runner = runner(1, List.of(), text("Direct answer"));
+
+        assertThat(runner.run("Hello")).isEqualTo("Direct answer");
+        var messages = requests.getFirst().messages();
+        assertThat(messages).hasSize(2);
+        assertThat(messages.getFirst().role()).isEqualTo("system");
+        assertThat(messages.getFirst().content()).contains("AGENTS.md", "Use root project conventions.");
+        assertThat(messages.getLast()).isEqualTo(new Message("user", "Hello"));
+    }
+
+    @Test
+    void rebuildsScopedInstructionsWhenTheTargetDirectoryChanges() throws IOException {
+        Path src = Files.createDirectories(workspace.resolve("src/main"));
+        Path docs = Files.createDirectory(workspace.resolve("docs"));
+        Files.writeString(workspace.resolve("AGENTS.md"), "Root instructions");
+        Files.writeString(src.getParent().resolve("AGENTS.md"), "Source instructions");
+        Files.writeString(src.resolve("AGENTS.md"), "Nested instructions");
+        Files.writeString(docs.resolve("AGENTS.md"), "Docs instructions");
+        Files.writeString(src.resolve("notes.md"), ORIGINAL);
+        var runner = runner(2, List.of(new ReadFileTool(workspace), new ListTreeTool(workspace)),
+                calls(toolCall("read-src", "read_file", "{\"path\":\"src/main/notes.md\"}")),
+                calls(toolCall("tree-docs", "list_tree", "{\"path\":\"docs\"}")),
+                text("Done"));
+
+        assertThat(runner.run("Read source notes and list docs.")).isEqualTo("Done");
+        assertThat(requests.getFirst().messages().getFirst().content()).contains("Root instructions")
+                .doesNotContain("Source instructions", "Nested instructions", "Docs instructions");
+        var sourceMessages = requests.get(1).messages();
+        assertThat(sourceMessages.getFirst().content())
+                .containsSubsequence("Root instructions", "Source instructions", "Nested instructions")
+                .doesNotContain("Docs instructions");
+        assertThat(sourceMessages.getLast()).isEqualTo(new Message("tool", ORIGINAL, null, "read-src"));
+        assertThat(requests.getLast().messages().getFirst().content())
+                .containsSubsequence("Root instructions", "Docs instructions")
+                .doesNotContain("Source instructions", "Nested instructions");
+    }
+
+    @Test
+    void defersTheWholeBatchOfEditsToAnUnseenScopeUntilTheModelGetsItsInstructions() throws IOException {
+        Path src = Files.createDirectory(workspace.resolve("src"));
+        Files.writeString(src.resolve("AGENTS.md"), "Keep headings under 40 characters.");
+        Path file = Files.writeString(src.resolve("notes.md"), ORIGINAL);
+        String scopedEdit = EDIT_ARGS.replace("notes.md", "src/notes.md");
+        var runner = runner(2, fileTools(), request -> switch (requests.size()) {
+            case 1 -> calls(toolCall("early-1", "edit_file", scopedEdit), toolCall("early-2", "edit_file", scopedEdit));
+            case 2 -> {
+                assertThat(file).hasContent(ORIGINAL);
+                var messages = request.messages();
+                assertThat(messages.getFirst().role()).isEqualTo("system");
+                assertThat(messages.getFirst().content()).contains("Keep headings under 40 characters.");
+                assertThat(messages.get(3).toolCallId()).isEqualTo("early-1");
+                assertThat(messages.get(4).toolCallId()).isEqualTo("early-2");
+                assertThat(messages.get(3).content()).contains("Edit deferred.");
+                assertThat(messages.get(4).content()).contains("Edit deferred.");
+                yield calls(toolCall("after-instructions", "edit_file", scopedEdit));
+            }
+            case 3 -> {
+                assertThat(file).hasContent(UPDATED);
+                yield text("Title changed");
+            }
+            default -> throw new AssertionError("Unexpected gateway request.");
+        });
+
+        assertThat(runner.run("Change the title in src/notes.md.")).isEqualTo("Title changed");
+    }
+
+    @Test
+    void reportsUnreadableScopedInstructionsWithoutEditingTheFile() throws IOException {
+        Path src = Files.createDirectory(workspace.resolve("src"));
+        Files.write(src.resolve("AGENTS.md"), new byte[]{(byte) 0xC3, 0x28});
+        Path file = Files.writeString(src.resolve("notes.md"), ORIGINAL);
+        var edit = toolCall("edit-1", "edit_file", EDIT_ARGS.replace("notes.md", "src/notes.md"));
+        var runner = runner(1, fileTools(), calls(edit), text("Could not edit"));
+
+        assertThat(runner.run("Change the title in src/notes.md.")).isEqualTo("Could not edit");
+        assertThat(Files.readString(file)).isEqualTo(ORIGINAL);
+        var result = requests.getLast().messages().getLast();
+        assertThat(result.toolCallId()).isEqualTo("edit-1");
+        assertThat(result.content()).contains("Could not read workspace instructions", "AGENTS.md");
+    }
+
     private List<Tool> fileTools() throws IOException {
         return List.of(new ReadFileTool(workspace), new EditFileTool(workspace));
     }
 
-    private AgentRunner runner(int maxRounds, List<Tool> tools, ChatCompletionResponse... responses) {
+    private AgentRunner runner(int maxRounds, List<Tool> tools, ChatCompletionResponse... responses) throws IOException {
         var pending = new ArrayDeque<>(List.of(responses));
+        return runner(maxRounds, tools, request -> pending.removeFirst());
+    }
+
+    private AgentRunner runner(int maxRounds, List<Tool> tools, LiteLlmApi gateway) throws IOException {
         var client = new LlmClient(request -> {
             requests.add(request);
-            return pending.removeFirst();
+            return gateway.complete(request);
         });
-        return new AgentRunner(client, "agent-model", JsonMapper.builder().build(), tools, maxRounds);
+        return new AgentRunner(client, "agent-model", JsonMapper.builder().build(), tools, maxRounds,
+                new AgentsMdLoader(workspace));
     }
 
     private static ToolCall toolCall(String id, String name, String arguments) {

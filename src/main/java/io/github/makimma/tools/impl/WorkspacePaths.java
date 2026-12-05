@@ -32,6 +32,10 @@ final class WorkspacePaths {
         return root.relativize(path);
     }
 
+    Path root() {
+        return root;
+    }
+
     private void checkInsideWorkspace(Path path) {
         if (!path.startsWith(root)) {
             throw new IllegalArgumentException("The requested path is outside the workspace.");
