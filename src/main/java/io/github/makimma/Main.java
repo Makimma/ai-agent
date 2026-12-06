@@ -10,6 +10,7 @@ import io.github.makimma.tools.impl.EditFileTool;
 import io.github.makimma.tools.impl.ListTreeTool;
 import io.github.makimma.tools.impl.McpToolLoader;
 import io.github.makimma.tools.impl.ReadFileTool;
+import io.github.makimma.tools.impl.ShellCommandTool;
 import io.github.makimma.tools.impl.SkillsMdLoader;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -37,6 +38,7 @@ public class Main {
             var workspace = Path.of(".");
             var tools = new ArrayList<Tool>(List.of(
                     new ReadFileTool(workspace), new ListTreeTool(workspace), new EditFileTool(workspace)));
+            context.getBeanProvider(ShellCommandTool.class).ifAvailable(tools::add);
             context.getBean(McpToolLoader.class).addTo(tools);
             int maxToolRounds = environment.getProperty("agent.max-tool-rounds", Integer.class, 8);
             var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds,
