@@ -24,12 +24,16 @@ final class ContextWindow {
 
     private final LlmClient client;
     private final String model;
+    private final String compactionModel;
     private final JsonMapper jsonMapper;
     private final ContextProperties properties;
 
     ContextWindow(LlmClient client, String model, JsonMapper jsonMapper, ContextProperties properties) {
         this.client = client;
         this.model = model;
+        var configuredCompactionModel = properties.getCompactionModel();
+        this.compactionModel = configuredCompactionModel == null || configuredCompactionModel.isBlank()
+                ? model : configuredCompactionModel;
         this.jsonMapper = jsonMapper;
         this.properties = properties;
     }
@@ -113,7 +117,7 @@ final class ContextWindow {
     private ChatCompletionRequest summaryRequest(String previousSummary, List<List<Message>> turns) {
         var transcript = jsonMapper.createObjectNode().put("previous_summary", previousSummary);
         transcript.set("completed_turns", jsonMapper.valueToTree(turns));
-        return new ChatCompletionRequest(model, List.of(
+        return new ChatCompletionRequest(compactionModel, List.of(
                 new Message("system", SUMMARY_INSTRUCTIONS),
                 new Message("user", transcript.toString())), null, properties.getSummaryTokens());
     }

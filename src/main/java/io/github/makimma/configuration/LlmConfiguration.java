@@ -16,7 +16,7 @@ public class LlmConfiguration {
     public RestClient llmRestClient(LlmProperties llmProperties) {
         return RestClient.builder()
                 .baseUrl(llmProperties.getBaseUrl())
-                .defaultHeaders(httpHeaders -> httpHeaders.setBearerAuth(llmProperties.getMasterKey()))
+                .defaultHeaders(httpHeaders -> httpHeaders.setBearerAuth(llmProperties.getApiKey()))
                 .build();
     }
 

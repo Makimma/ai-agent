@@ -156,7 +156,7 @@ class MainTelegramTest {
 
     private static void runMain(String baseUrl, Path sessions, String... extraArguments) throws IOException {
         var args = new ArrayList<>(List.of("--spring.config.location=optional:classpath:/telegram-test.yaml",
-                "--llm.base-url=" + baseUrl, "--llm.master-key=telegram-test", "--llm.model=agent-model",
+                "--llm.base-url=" + baseUrl, "--llm.api-key=telegram-test", "--llm.model=agent-model",
                 "--spring.main.banner-mode=off", "--logging.level.root=off", "--agent.sessions.directory=" + sessions));
         args.addAll(List.of(extraArguments));
         Main.main(args.toArray(String[]::new));

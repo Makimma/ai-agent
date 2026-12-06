@@ -7,11 +7,13 @@ import com.pengrad.telegrambot.model.Update;
 import com.pengrad.telegrambot.request.GetUpdates;
 import com.pengrad.telegrambot.request.SendMessage;
 import io.github.makimma.agent.AgentTaskService;
+import io.github.makimma.exceptions.LlmBudgetExceededException;
 import io.github.makimma.properties.TelegramProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -77,12 +79,20 @@ public final class TelegramChannel implements AutoCloseable {
             }
             try {
                 tasks.submit(sessionId, text).result().whenCompleteAsync((answer, failure) ->
-                        send(chatId, failure == null ? answer : "Агент не смог обработать запрос."), replies);
+                        send(chatId, failure == null ? answer : failureMessage(failure)), replies);
             } catch (IllegalStateException ex) {
                 replies.execute(() -> send(chatId, "Очередь агента сейчас недоступна. Попробуй ещё раз."));
             }
         }
         return lastUpdateId >= 0 ? lastUpdateId : UpdatesListener.CONFIRMED_UPDATES_NONE;
+    }
+
+    private static String failureMessage(Throwable failure) {
+        Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
+        if (cause instanceof LlmBudgetExceededException) {
+            return "Бюджет LiteLLM исчерпан. Попробуй снова после его обновления.";
+        }
+        return "Агент не смог обработать запрос.";
     }
 
     public synchronized void stopReceiving() {

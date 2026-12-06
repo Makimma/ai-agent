@@ -147,7 +147,7 @@ class MainMcpTest {
             System.setOut(output);
             System.setErr(output);
             Main.main(new String[]{
-                    "--llm.base-url=http://127.0.0.1:" + gatewayPort, "--llm.master-key=mcp-integration-test",
+                    "--llm.base-url=http://127.0.0.1:" + gatewayPort, "--llm.api-key=mcp-integration-test",
                     "--llm.model=agent-model", "--spring.main.banner-mode=off", "--logging.level.root=off",
                     "--agent.sessions.directory=" + sessions,
                     "--mcp.servers.test.url=" + mcp.endpoint(), "--mcp.servers.missing.url=" + mcp.endpoint() + "/missing"

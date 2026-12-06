@@ -18,6 +18,6 @@ public class LlmProperties {
     @NotBlank
     private String model;
 
-    @NotBlank
-    private String masterKey;
+    @NotBlank(message = "Set LITELLM_API_KEY to a LiteLLM virtual key.")
+    private String apiKey;
 }

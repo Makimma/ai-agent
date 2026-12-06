@@ -154,7 +154,7 @@ class MainShellTest {
         try (var output = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
             System.setOut(output);
             Main.main(new String[]{
-                    "--llm.base-url=http://127.0.0.1:" + gatewayPort, "--llm.master-key=shell-integration-test",
+                    "--llm.base-url=http://127.0.0.1:" + gatewayPort, "--llm.api-key=shell-integration-test",
                     "--llm.model=agent-model", "--spring.main.banner-mode=off", "--logging.level.root=off",
                     "--agent.demo-prompt=Run shell sandbox checks",
                     "--mcp.servers.test.url=http://127.0.0.1:" + gatewayPort + "/missing",

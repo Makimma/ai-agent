@@ -2,7 +2,10 @@ services:
   litellm:
     image: ghcr.io/berriai/litellm:v1.110.4
     depends_on:
-      - ollama
+      ollama:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:4000:4000"
     volumes:
@@ -10,6 +13,8 @@ services:
     environment:
       GROQ_API_KEY: ${GROQ_API_KEY:?Set GROQ_API_KEY}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?Set LITELLM_SALT_KEY}
+      DATABASE_URL: postgresql://litellm:${LITELLM_POSTGRES_PASSWORD:?Set LITELLM_POSTGRES_PASSWORD}@postgres:5432/litellm
     command: ["--config", "/app/config.yaml", "--port", "4000"]
 
   ollama:
@@ -17,5 +22,20 @@ services:
     volumes:
       - ollama-models:/root/.ollama
 
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_DB: litellm
+      POSTGRES_PASSWORD: ${LITELLM_POSTGRES_PASSWORD:?Set LITELLM_POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "litellm", "-d", "litellm"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - litellm-postgres:/var/lib/postgresql/data
+
 volumes:
   ollama-models:
+  litellm-postgres:

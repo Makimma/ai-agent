@@ -22,12 +22,10 @@ public class LlmClient {
                 throw new LlmClientException("LiteLLM returned no choices");
             }
 
+            LiteLlmResponses.logUsage("chat_completion", request.model(), response.usage());
             return response;
         } catch (RestClientResponseException ex) {
-            throw new LlmClientException(
-                    "LiteLLM returned HTTP " + ex.getStatusCode().value(),
-                    ex
-            );
+            throw LiteLlmResponses.httpError("LiteLLM", ex);
         } catch (RestClientException ex) {
             throw new LlmClientException("Failed to get a response from LiteLLM", ex);
         }

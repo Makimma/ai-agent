@@ -26,9 +26,10 @@ public final class EmbeddingClient {
             if (item == null || item.embedding() == null || item.embedding().length == 0) {
                 throw new LlmClientException("LiteLLM returned an invalid embedding vector.");
             }
+            LiteLlmResponses.logUsage("embedding", model, response.usage());
             return response;
         } catch (RestClientResponseException ex) {
-            throw new LlmClientException("LiteLLM embeddings returned HTTP " + ex.getStatusCode().value(), ex);
+            throw LiteLlmResponses.httpError("LiteLLM embeddings", ex);
         } catch (RestClientException ex) {
             throw new LlmClientException("Failed to get an embedding from LiteLLM.", ex);
         }

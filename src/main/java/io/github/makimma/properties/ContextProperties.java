@@ -13,6 +13,8 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("agent.context")
 public class ContextProperties {
+    private String compactionModel;
+
     @Positive
     private int windowTokens = 131_072;
     @Positive

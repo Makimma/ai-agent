@@ -1,7 +1,12 @@
+logging:
+  structured:
+    format:
+      console: logstash
+
 llm:
   base-url: http://localhost:4000
   model: agent-model
-  master-key: ${LITELLM_MASTER_KEY:}
+  api-key: ${LITELLM_API_KEY:}
 
 mcp:
   servers:
@@ -17,6 +22,7 @@ agent:
     embedding-model: memory-embedding
   context:
     window-tokens: 131072
+    compaction-model: compaction-model
   telegram:
     enabled: false
     token: ${TELEGRAM_BOT_TOKEN:}

@@ -1,7 +1,11 @@
 model_list:
   - model_name: agent-model
     litellm_params:
-      model:  groq/openai/gpt-oss-20b
+      model: groq/openai/gpt-oss-20b
+      api_key: os.environ/GROQ_API_KEY
+  - model_name: compaction-model
+    litellm_params:
+      model: groq/openai/gpt-oss-20b
       api_key: os.environ/GROQ_API_KEY
   - model_name: memory-embedding
     litellm_params:
@@ -9,6 +13,8 @@ model_list:
       api_base: http://ollama:11434
     model_info:
       mode: embedding
+      input_cost_per_token: 0
+      output_cost_per_token: 0
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

@@ -5,7 +5,11 @@ import io.github.makimma.dto.ToolCall;
 
 import java.util.List;
 
-public record ChatCompletionResponse(List<Choice> choices) {
+public record ChatCompletionResponse(List<Choice> choices, TokenUsage usage) {
+    public ChatCompletionResponse(List<Choice> choices) {
+        this(choices, null);
+    }
+
     public record Choice(Message message, @JsonProperty("finish_reason") String finishReason) {
         public Choice(Message message) {
             this(message, null);

@@ -79,7 +79,8 @@ class MainMemoryTest {
                         default -> List.of(0, 0);
                     };
                     respond(exchange, 200, Map.of("object", "list", "model", "test-provider/v1", "data",
-                            List.of(Map.of("object", "embedding", "index", 0, "embedding", vector))));
+                            List.of(Map.of("object", "embedding", "index", 0, "embedding", vector)),
+                            "usage", Map.of("prompt_tokens", 9, "completion_tokens", 0, "total_tokens", 9)));
                 }
             }
         });
@@ -133,7 +134,8 @@ class MainMemoryTest {
                 System.setIn(new ByteArrayInputStream((CLI_PROMPT + "\n/exit\n").getBytes(StandardCharsets.UTF_8)));
                 System.setOut(output);
                 runMain(baseUrl, memory, cliSessions);
-                assertThat(captured.toString(StandardCharsets.UTF_8)).contains(FACT);
+                assertThat(captured.toString(StandardCharsets.UTF_8)).contains(FACT, "\"operation\":\"embedding\"",
+                        "\"model_alias\":\"" + MODEL + "\"", "\"prompt_tokens\":9", "\"completion_tokens\":0");
             } finally {
                 server.stop(0);
             }
@@ -168,7 +170,9 @@ class MainMemoryTest {
 
     private static void runMain(String baseUrl, Path memory, Path sessions, String... extraArguments) throws IOException {
         var arguments = new ArrayList<>(List.of("--spring.config.location=optional:classpath:/memory-test.yaml",
-                "--llm.base-url=" + baseUrl, "--llm.master-key=main-memory-test", "--llm.model=agent-model",
+                "--llm.base-url=" + baseUrl, "--llm.api-key=main-memory-test", "--llm.model=agent-model",
+                "--logging.structured.format.console=logstash",
+                "--logging.level.io.github.makimma.clients.llm.LiteLlmResponses=info",
                 "--spring.main.banner-mode=off", "--logging.level.root=off", "--agent.sessions.directory=" + sessions,
                 "--agent.memory.enabled=true", "--agent.memory.directory=" + memory, "--agent.memory.embedding-model=" + MODEL));
         arguments.addAll(List.of(extraArguments));
