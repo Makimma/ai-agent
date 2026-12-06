@@ -27,9 +27,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MainTelegramTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -48,18 +50,30 @@ class MainTelegramTest {
         var requests = new AtomicInteger();
         var sendAttempts = new AtomicInteger();
         var updatesConfirmed = new CountDownLatch(1);
+        var finishTelegramRequest = new CountDownLatch(1);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
             try (exchange) {
                 var request = JSON.readTree(exchange.getRequestBody());
-                String answer = gatewayReply(request.path("messages"), requests.incrementAndGet());
-                if (requests.get() == 1) {
+                int requestNumber = requests.incrementAndGet();
+                String answer = gatewayReply(request.path("messages"), requestNumber);
+                if (requestNumber == 1) {
                     var message = update(72, OWNER_ID, OWNER_ID, "private", TELEGRAM_PROMPT);
                     updates.add(JSON.createArrayNode()
                             .add(update(70, 5_000_000_002L, 5_000_000_002L, "private", "Untrusted user"))
                             .add(update(71, OWNER_ID, -12L, "group", "Group message"))
                             .add(message)
                             .add(message));
+                }
+                if (requestNumber == 2) {
+                    try {
+                        if (!finishTelegramRequest.await(12, TimeUnit.SECONDS)) {
+                            throw new IOException("Timed out waiting to finish the Telegram request.");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
                 }
                 var completion = new ChatCompletionResponse(List.of(new ChatCompletionResponse.Choice(
                         new ChatCompletionResponse.Message(answer), "stop")));
@@ -125,12 +139,18 @@ class MainTelegramTest {
                             "--agent.telegram.token=" + TEST_TOKEN, "--agent.telegram.owner-id=" + OWNER_ID);
                     return null;
                 });
-                var telegramReply = telegramReplies.poll(12, TimeUnit.SECONDS);
-                assertThat(telegramReply).containsEntry("chat_id", Long.toString(OWNER_ID))
-                        .containsEntry("text", TELEGRAM_REPLY);
                 assertThat(updatesConfirmed.await(5, TimeUnit.SECONDS)).isTrue();
 
                 writeLine(commands, "/exit");
+                try {
+                    assertThatThrownBy(() -> run.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+                } finally {
+                    finishTelegramRequest.countDown();
+                }
+
+                var telegramReply = telegramReplies.poll(12, TimeUnit.SECONDS);
+                assertThat(telegramReply).containsEntry("chat_id", Long.toString(OWNER_ID))
+                        .containsEntry("text", TELEGRAM_REPLY);
                 run.get(12, TimeUnit.SECONDS);
                 assertThat(requests.get()).isEqualTo(2);
                 runCliOnce(baseUrl, sessions, CLI_LAST);
@@ -141,6 +161,7 @@ class MainTelegramTest {
                 assertThat(sendAttempts.get()).isEqualTo(2);
                 assertThat(telegramReplies).isEmpty();
             } finally {
+                finishTelegramRequest.countDown();
                 server.stop(0);
             }
         } finally {

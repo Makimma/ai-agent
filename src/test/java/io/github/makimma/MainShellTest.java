@@ -58,10 +58,12 @@ class MainShellTest {
         });
         gateway.start();
         try {
-            String output = runMain(gateway.getAddress().getPort(), workspace);
+            Path demoSessions = temp.resolve("demo-sessions");
+            String output = runMain(gateway.getAddress().getPort(), workspace, demoSessions);
             assertThat(requests.get()).isEqualTo(2);
             assertThat(output).contains("Shell checks passed.");
             assertThat(workspace.resolve("blocked.txt")).doesNotExist();
+            assertThat(demoSessions).doesNotExist();
             assertThat(shellContainers()).containsExactlyInAnyOrderElementsOf(existingContainers);
         } finally {
             gateway.stop(0);
@@ -148,7 +150,7 @@ class MainShellTest {
         return new ChatCompletionResponse(List.of(new ChatCompletionResponse.Choice(message)));
     }
 
-    private static String runMain(int gatewayPort, Path workspace) throws IOException {
+    private static String runMain(int gatewayPort, Path workspace, Path sessions) throws IOException {
         var originalOutput = System.out;
         var captured = new ByteArrayOutputStream();
         try (var output = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
@@ -157,6 +159,7 @@ class MainShellTest {
                     "--llm.base-url=http://127.0.0.1:" + gatewayPort, "--llm.api-key=shell-integration-test",
                     "--llm.model=agent-model", "--spring.main.banner-mode=off", "--logging.level.root=off",
                     "--agent.demo-prompt=Run shell sandbox checks",
+                    "--agent.sessions.directory=" + sessions,
                     "--mcp.servers.test.url=http://127.0.0.1:" + gatewayPort + "/missing",
                     "--agent.shell.enabled=true", "--agent.shell.workspace=" + workspace,
                     "--agent.shell.max-output-bytes=128"
