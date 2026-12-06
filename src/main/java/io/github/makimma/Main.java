@@ -4,6 +4,7 @@ import io.github.makimma.agent.AgentRunner;
 import io.github.makimma.agent.ConversationSession;
 import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.exceptions.LlmClientException;
+import io.github.makimma.properties.ContextProperties;
 import io.github.makimma.properties.LlmProperties;
 import io.github.makimma.tools.Tool;
 import io.github.makimma.tools.impl.AgentsMdLoader;
@@ -43,7 +44,7 @@ public class Main {
             context.getBean(McpToolLoader.class).addTo(tools);
             int maxToolRounds = environment.getProperty("agent.max-tool-rounds", Integer.class, 8);
             var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds,
-                    new AgentsMdLoader(workspace), new SkillsMdLoader(workspace));
+                    new AgentsMdLoader(workspace), new SkillsMdLoader(workspace), context.getBean(ContextProperties.class));
             if (prompt == null) {
                 runInteractive(runner);
             } else {

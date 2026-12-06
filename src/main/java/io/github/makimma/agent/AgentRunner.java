@@ -2,10 +2,10 @@ package io.github.makimma.agent;
 
 import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.dto.ToolCall;
-import io.github.makimma.dto.requests.ChatCompletionRequest;
 import io.github.makimma.dto.requests.ChatCompletionRequest.FunctionTool;
 import io.github.makimma.dto.requests.ChatCompletionRequest.Message;
 import io.github.makimma.exceptions.LlmClientException;
+import io.github.makimma.properties.ContextProperties;
 import io.github.makimma.tools.Tool;
 import io.github.makimma.tools.ToolResult;
 import io.github.makimma.tools.impl.AgentsMdLoader;
@@ -32,9 +32,9 @@ import java.util.Set;
 
 public final class AgentRunner {
     private final LlmClient client;
-    private final String model;
     private final ObjectReader argumentsReader;
     private final SystemMessageBuilder systemMessages;
+    private final ContextWindow contextWindow;
     private final Map<String, Tool> toolsByName;
     private final List<FunctionTool> definitions;
     private final int maxToolRounds;
@@ -43,14 +43,19 @@ public final class AgentRunner {
 
     public AgentRunner(LlmClient client, String model, JsonMapper jsonMapper, List<Tool> tools, int maxToolRounds,
                        AgentsMdLoader agentsMdLoader, SkillsMdLoader skillsMdLoader) {
+        this(client, model, jsonMapper, tools, maxToolRounds, agentsMdLoader, skillsMdLoader, new ContextProperties());
+    }
+
+    public AgentRunner(LlmClient client, String model, JsonMapper jsonMapper, List<Tool> tools, int maxToolRounds,
+                       AgentsMdLoader agentsMdLoader, SkillsMdLoader skillsMdLoader, ContextProperties contextProperties) {
         if (maxToolRounds < 1) {
             throw new IllegalArgumentException("The maximum number of tool rounds must be at least one.");
         }
 
         this.client = client;
-        this.model = model;
         this.argumentsReader = jsonMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.systemMessages = new SystemMessageBuilder(jsonMapper);
+        this.contextWindow = new ContextWindow(client, model, jsonMapper, contextProperties);
         this.maxToolRounds = maxToolRounds;
         this.agentsMdLoader = agentsMdLoader;
         this.skillsMdLoader = skillsMdLoader;
@@ -77,34 +82,32 @@ public final class AgentRunner {
             throw new IllegalArgumentException("The user prompt must not be blank.");
         }
 
-        var messages = session.copyMessages();
-        int turnStart = messages.size();
-        messages.add(new Message("user", prompt));
+        var turn = new ArrayList<Message>();
+        turn.add(new Message("user", prompt));
         try {
-            String answer = completeTurn(messages);
-            messages.add(new Message("assistant", answer));
-            session.recordTurn(messages.subList(turnStart, messages.size()));
+            String answer = completeTurn(session, turn);
+            turn.add(new Message("assistant", answer));
+            session.recordTurn(turn);
             return answer;
         } catch (LlmClientException | IllegalStateException ex) {
-            if (messages.size() > turnStart + 1) {
-                messages.add(new Message("assistant",
+            if (turn.size() > 1) {
+                turn.add(new Message("assistant",
                         "The turn was interrupted after tool execution. The tool results above were already returned."));
-                session.recordTurn(messages.subList(turnStart, messages.size()));
+                session.recordTurn(turn);
             }
             throw ex;
         }
     }
 
-    private String completeTurn(List<Message> messages) {
+    private String completeTurn(ConversationSession session, List<Message> turn) {
         var callIds = new HashSet<String>();
         var rootInstruction = agentsMdLoader.loadRoot();
         var activeInstructions = rootInstruction.stream().toList();
         var skillCatalog = systemMessages.skillCatalog(skillsMdLoader.discover());
 
         for (int completedRounds = 0; ; completedRounds++) {
-            var request = new ChatCompletionRequest(model,
-                    systemMessages.prependTo(messages, activeInstructions, skillCatalog),
-                    definitions.isEmpty() ? null : definitions);
+            var instructions = systemMessages.build(activeInstructions, skillCatalog);
+            var request = contextWindow.prepare(session, turn, instructions, definitions);
             var choice = client.complete(request).choices().getFirst();
             if (choice == null || choice.message() == null) {
                 throw new LlmClientException("LiteLLM returned no assistant message.");
@@ -133,7 +136,7 @@ public final class AgentRunner {
                 String content = result.success() ? result.content() : "Error: " + result.content();
                 roundMessages.add(new Message("tool", content, null, call.id()));
             }
-            messages.addAll(roundMessages);
+            turn.addAll(roundMessages);
             activeInstructions = List.copyOf(nextInstructions.values());
         }
     }

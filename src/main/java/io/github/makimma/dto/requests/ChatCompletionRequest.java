@@ -11,10 +11,15 @@ import java.util.List;
 public record ChatCompletionRequest(
         String model,
         List<Message> messages,
-        List<FunctionTool> tools
+        List<FunctionTool> tools,
+        @JsonProperty("max_completion_tokens") Integer maxCompletionTokens
 ) {
     public ChatCompletionRequest(String model, List<Message> messages) {
         this(model, messages, null);
+    }
+
+    public ChatCompletionRequest(String model, List<Message> messages, List<FunctionTool> tools) {
+        this(model, messages, tools, null);
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

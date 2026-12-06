@@ -6,7 +6,6 @@ import io.github.makimma.tools.impl.SkillsMdLoader.Skill;
 import tools.jackson.databind.ObjectWriter;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.ArrayList;
 import java.util.List;
 
 final class SystemMessageBuilder {
@@ -28,9 +27,9 @@ final class SystemMessageBuilder {
                 """ + skillCatalogWriter.writeValueAsString(skills);
     }
 
-    List<Message> prependTo(List<Message> history, List<Instruction> instructions, String skillCatalog) {
+    List<Message> build(List<Instruction> instructions, String skillCatalog) {
         if (instructions.isEmpty() && skillCatalog.isEmpty()) {
-            return List.copyOf(history);
+            return List.of();
         }
 
         var content = new StringBuilder();
@@ -51,9 +50,6 @@ final class SystemMessageBuilder {
             content.append('\n').append(skillCatalog);
         }
 
-        var messages = new ArrayList<Message>(history.size() + 1);
-        messages.add(new Message("system", content.toString()));
-        messages.addAll(history);
-        return List.copyOf(messages);
+        return List.of(new Message("system", content.toString()));
     }
 }
