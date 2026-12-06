@@ -56,6 +56,49 @@ class AgentRunnerTest {
     }
 
     @Test
+    void keepsRepliesInTheirOwnSession() throws IOException {
+        var runner = runner(1, List.of(), text("Code saved"), text("ORION-27"), text("Fresh session"));
+        var session = new ConversationSession();
+
+        assertThat(runner.run("Remember ORION-27", session)).isEqualTo("Code saved");
+        assertThat(runner.run("Recall the code", session)).isEqualTo("ORION-27");
+        assertThat(runner.run("Start separately", new ConversationSession())).isEqualTo("Fresh session");
+
+        assertThat(requests.get(1).messages()).containsExactly(
+                new Message("user", "Remember ORION-27"),
+                new Message("assistant", "Code saved"),
+                new Message("user", "Recall the code"));
+        assertThat(requests.get(2).messages()).containsExactly(new Message("user", "Start separately"));
+    }
+
+    @Test
+    void keepsCompletedToolResultsAfterAGatewayFailure() throws IOException {
+        Path file = Files.writeString(workspace.resolve("notes.md"), ORIGINAL);
+        var edit = toolCall("edit-1", "edit_file", EDIT_ARGS);
+        var runner = runner(1, fileTools(), request -> switch (requests.size()) {
+            case 1 -> calls(edit);
+            case 2 -> throw new LlmClientException("Gateway unavailable.");
+            case 3 -> text("The edit succeeded.");
+            default -> throw new AssertionError("Unexpected gateway request.");
+        });
+        var session = new ConversationSession();
+
+        assertThatThrownBy(() -> runner.run("Change the title", session))
+                .isInstanceOf(LlmClientException.class).hasMessage("Gateway unavailable.");
+        assertThat(runner.run("Did the edit succeed?", session)).isEqualTo("The edit succeeded.");
+
+        var messages = requests.getLast().messages();
+        assertThat(messages).hasSize(5).startsWith(
+                new Message("user", "Change the title"),
+                new Message("assistant", null, List.of(edit), null),
+                new Message("tool", "Replaced one occurrence in the file.", null, "edit-1"))
+                .endsWith(new Message("user", "Did the edit succeed?"));
+        assertThat(messages.get(3).role()).isEqualTo("assistant");
+        assertThat(messages.get(3).content()).contains("interrupted");
+        assertThat(Files.readString(file)).isEqualTo(UPDATED);
+    }
+
+    @Test
     void readsAndEditsFileInSeparateRounds() throws IOException {
         Path file = Files.writeString(workspace.resolve("notes.md"), ORIGINAL);
         var read = toolCall("read-1", "read_file", READ_ARGS);

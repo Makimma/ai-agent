@@ -69,16 +69,37 @@ public final class AgentRunner {
     }
 
     public String run(String prompt) {
+        return run(prompt, new ConversationSession());
+    }
+
+    public String run(String prompt, ConversationSession session) {
         if (prompt == null || prompt.isBlank()) {
             throw new IllegalArgumentException("The user prompt must not be blank.");
         }
 
-        var messages = new ArrayList<Message>();
+        var messages = session.copyMessages();
+        int turnStart = messages.size();
+        messages.add(new Message("user", prompt));
+        try {
+            String answer = completeTurn(messages);
+            messages.add(new Message("assistant", answer));
+            session.recordTurn(messages.subList(turnStart, messages.size()));
+            return answer;
+        } catch (LlmClientException | IllegalStateException ex) {
+            if (messages.size() > turnStart + 1) {
+                messages.add(new Message("assistant",
+                        "The turn was interrupted after tool execution. The tool results above were already returned."));
+                session.recordTurn(messages.subList(turnStart, messages.size()));
+            }
+            throw ex;
+        }
+    }
+
+    private String completeTurn(List<Message> messages) {
         var callIds = new HashSet<String>();
         var rootInstruction = agentsMdLoader.loadRoot();
         var activeInstructions = rootInstruction.stream().toList();
         var skillCatalog = systemMessages.skillCatalog(skillsMdLoader.discover());
-        messages.add(new Message("user", prompt));
 
         for (int completedRounds = 0; ; completedRounds++) {
             var request = new ChatCompletionRequest(model,
@@ -103,14 +124,16 @@ public final class AgentRunner {
             }
 
             validateCallIds(calls, callIds);
-            messages.add(new Message("assistant", assistant.content(), List.copyOf(calls), null));
+            var roundMessages = new ArrayList<Message>(calls.size() + 1);
+            roundMessages.add(new Message("assistant", assistant.content(), List.copyOf(calls), null));
             var nextInstructions = new LinkedHashMap<Path, Instruction>();
             rootInstruction.ifPresent(instruction -> nextInstructions.put(instruction.source(), instruction));
             for (var call : calls) {
                 var result = executeTool(call, activeInstructions, nextInstructions);
                 String content = result.success() ? result.content() : "Error: " + result.content();
-                messages.add(new Message("tool", content, null, call.id()));
+                roundMessages.add(new Message("tool", content, null, call.id()));
             }
+            messages.addAll(roundMessages);
             activeInstructions = List.copyOf(nextInstructions.values());
         }
     }

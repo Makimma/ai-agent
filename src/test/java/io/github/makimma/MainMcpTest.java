@@ -25,7 +25,7 @@ class MainMcpTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Test
-    void mainDiscoversMcpToolsAndKeepsTheCliRunningAfterAToolError() throws IOException {
+    void mainKeepsMessagesAndMcpResultsAcrossCliPrompts() throws IOException {
         var requests = new AtomicInteger();
         var failure = new AtomicReference<Throwable>();
         var gateway = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -49,10 +49,12 @@ class MainMcpTest {
             if (failure.get() != null) {
                 throw new AssertionError("Unexpected LiteLLM request.", failure.get());
             }
-            assertThat(requests.get()).isEqualTo(5);
+            assertThat(requests.get()).isEqualTo(6);
             assertThat(output).contains(
                     "Could not load tools from MCP server missing. MCP returned HTTP 404.",
-                    "MCP-ECHO: Привет из CLI", "Echo failed", "CLI still works");
+                    "Echo complete", "Echo failed", "Session code: ORION-27",
+                    "Earlier result: MCP-ECHO: Привет из CLI");
+            assertThat(output.lines().filter(line -> line.contains("MCP tools/call echo"))).hasSize(2);
         } finally {
             gateway.stop(0);
         }
@@ -70,29 +72,42 @@ class MainMcpTest {
         }
         assertThat(tools).containsExactlyInAnyOrder("read_file", "edit_file", "list_tree", "mcp_test_echo");
         var messages = request.path("messages");
+        var lastMessage = messages.get(messages.size() - 1);
         return switch (index) {
-            case 1 -> toolCall("echo-ok", "Привет из CLI");
-            case 2 -> {
-                assertToolResult(messages, "echo-ok", "MCP-ECHO: Привет из CLI");
-                yield reply(new ChatCompletionResponse.Message("MCP-ECHO: Привет из CLI"));
+            case 1 -> reply(new ChatCompletionResponse.Message("Code saved"));
+            case 2 -> toolCall("echo-ok", "Привет из CLI");
+            case 3 -> {
+                assertToolResult(lastMessage, "echo-ok", "MCP-ECHO: Привет из CLI");
+                yield reply(new ChatCompletionResponse.Message("Echo complete"));
             }
-            case 3 -> toolCall("echo-error", "fail");
-            case 4 -> {
-                assertToolResult(messages, "echo-error", "Error: Echo rejected the test input.");
+            case 4 -> toolCall("echo-error", "fail");
+            case 5 -> {
+                assertToolResult(lastMessage, "echo-error", "Error: Echo rejected the test input.");
                 yield reply(new ChatCompletionResponse.Message("Echo failed"));
             }
-            case 5 -> {
-                var user = messages.get(messages.size() - 1);
-                assertThat(user.path("role").asString()).isEqualTo("user");
-                assertThat(user.path("content").asString()).isEqualTo("Check CLI");
-                yield reply(new ChatCompletionResponse.Message("CLI still works"));
+            case 6 -> {
+                var history = messages.valueStream().filter(message -> !"system".equals(message.path("role").asString()))
+                        .toList();
+                assertThat(history).extracting(message -> message.path("role").asString()).containsExactly(
+                        "user", "assistant", "user", "assistant", "tool", "assistant",
+                        "user", "assistant", "tool", "assistant", "user");
+                String originalPrompt = history.getFirst().path("content").asString();
+                assertThat(originalPrompt).isEqualTo("Remember code ORION-27");
+                assertThat(history.get(1).path("content").asString()).isEqualTo("Code saved");
+                var earlierCall = history.get(3).path("tool_calls").path(0);
+                assertThat(earlierCall.path("id").asString()).isEqualTo("echo-ok");
+                var earlierResult = history.get(4);
+                assertToolResult(earlierResult, "echo-ok", "MCP-ECHO: Привет из CLI");
+                assertToolResult(history.get(8), "echo-error", "Error: Echo rejected the test input.");
+                assertThat(lastMessage.path("content").asString()).isEqualTo("Recall the code and the first echo result");
+                yield reply(new ChatCompletionResponse.Message("Session code: " + originalPrompt.substring("Remember code ".length())
+                        + ". Earlier result: " + earlierResult.path("content").asString()));
             }
             default -> throw new AssertionError("Unexpected gateway request count.");
         };
     }
 
-    private static void assertToolResult(JsonNode messages, String id, String content) {
-        var result = messages.get(messages.size() - 1);
+    private static void assertToolResult(JsonNode result, String id, String content) {
         assertThat(result.path("role").asString()).isEqualTo("tool");
         assertThat(result.path("tool_call_id").asString()).isEqualTo(id);
         assertThat(result.path("content").asString()).isEqualTo(content);
@@ -114,7 +129,13 @@ class MainMcpTest {
         var originalError = System.err;
         var captured = new ByteArrayOutputStream();
         try (var output = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
-            var input = "Echo the text\nCheck the error\nCheck CLI\n/exit\n";
+            var input = """
+                    Remember code ORION-27
+                    Echo the text
+                    Check the error
+                    Recall the code and the first echo result
+                    /exit
+                    """;
             System.setIn(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
             System.setOut(output);
             System.setErr(output);

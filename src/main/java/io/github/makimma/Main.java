@@ -1,6 +1,7 @@
 package io.github.makimma;
 
 import io.github.makimma.agent.AgentRunner;
+import io.github.makimma.agent.ConversationSession;
 import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.properties.LlmProperties;
@@ -56,6 +57,7 @@ public class Main {
         var input = console != null && console.isTerminal()
                 ? new BufferedReader(console.reader())
                 : new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        var session = new ConversationSession();
 
         while (true) {
             System.out.print("User> ");
@@ -73,7 +75,7 @@ public class Main {
             }
 
             try {
-                System.out.println(runner.run(prompt));
+                System.out.println(runner.run(prompt, session));
             } catch (LlmClientException | IllegalStateException ex) {
                 System.err.println("Error: " + ex.getMessage());
             }
