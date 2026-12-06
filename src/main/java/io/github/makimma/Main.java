@@ -6,6 +6,8 @@ import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.properties.ContextProperties;
 import io.github.makimma.properties.LlmProperties;
+import io.github.makimma.properties.TelegramProperties;
+import io.github.makimma.telegram.TelegramChannel;
 import io.github.makimma.tools.Tool;
 import io.github.makimma.tools.impl.AgentsMdLoader;
 import io.github.makimma.tools.impl.EditFileTool;
@@ -49,9 +51,20 @@ public class Main {
             var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds,
                     new AgentsMdLoader(workspace), new SkillsMdLoader(workspace), context.getBean(ContextProperties.class));
             int queueCapacity = environment.getProperty("agent.task-queue.capacity", Integer.class, 32);
-            try (var tasks = new AgentTaskService(runner, queueCapacity)) {
+            var telegramProperties = context.getBean(TelegramProperties.class);
+            try (var telegram = prompt == null && telegramProperties.isEnabled() ? new TelegramChannel(telegramProperties) : null;
+                 var tasks = new AgentTaskService(runner, queueCapacity)) {
                 if (prompt == null) {
-                    runInteractive(tasks);
+                    if (telegram != null) {
+                        telegram.start(tasks, OWNER_SESSION_ID);
+                    }
+                    try {
+                        runInteractive(tasks);
+                    } finally {
+                        if (telegram != null) {
+                            telegram.stopReceiving();
+                        }
+                    }
                 } else {
                     System.out.println(awaitAnswer(tasks, prompt));
                 }

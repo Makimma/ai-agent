@@ -11,6 +11,10 @@ mcp:
 agent:
   context:
     window-tokens: 131072
+  telegram:
+    enabled: false
+    token: ${TELEGRAM_BOT_TOKEN:}
+    owner-id: ${TELEGRAM_OWNER_ID:0}
   shell:
     enabled: false
     image: mcr.microsoft.com/dotnet/sdk@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff
