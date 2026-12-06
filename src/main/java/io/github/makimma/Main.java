@@ -1,7 +1,7 @@
 package io.github.makimma;
 
 import io.github.makimma.agent.AgentRunner;
-import io.github.makimma.agent.ConversationSession;
+import io.github.makimma.agent.AgentTaskService;
 import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.properties.ContextProperties;
@@ -26,10 +26,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 
 @SpringBootApplication
 @ConfigurationPropertiesScan
 public class Main {
+    private static final String OWNER_SESSION_ID = "owner";
+
     static void main(String[] args) throws IOException {
         try (var context = SpringApplication.run(Main.class, args)) {
             var environment = context.getEnvironment();
@@ -45,20 +48,22 @@ public class Main {
             int maxToolRounds = environment.getProperty("agent.max-tool-rounds", Integer.class, 8);
             var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds,
                     new AgentsMdLoader(workspace), new SkillsMdLoader(workspace), context.getBean(ContextProperties.class));
-            if (prompt == null) {
-                runInteractive(runner);
-            } else {
-                System.out.println(runner.run(prompt));
+            int queueCapacity = environment.getProperty("agent.task-queue.capacity", Integer.class, 32);
+            try (var tasks = new AgentTaskService(runner, queueCapacity)) {
+                if (prompt == null) {
+                    runInteractive(tasks);
+                } else {
+                    System.out.println(awaitAnswer(tasks, prompt));
+                }
             }
         }
     }
 
-    private static void runInteractive(AgentRunner runner) throws IOException {
+    private static void runInteractive(AgentTaskService tasks) throws IOException {
         var console = System.console();
         var input = console != null && console.isTerminal()
                 ? new BufferedReader(console.reader())
                 : new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        var session = new ConversationSession();
 
         while (true) {
             System.out.print("User> ");
@@ -76,10 +81,27 @@ public class Main {
             }
 
             try {
-                System.out.println(runner.run(prompt, session));
+                System.out.println(awaitAnswer(tasks, prompt));
             } catch (LlmClientException | IllegalStateException ex) {
                 System.err.println("Error: " + ex.getMessage());
             }
+        }
+    }
+
+    private static String awaitAnswer(AgentTaskService tasks, String prompt) throws IOException {
+        try {
+            return tasks.submit(OWNER_SESSION_ID, prompt).result().toCompletableFuture().get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while waiting for the agent response.", ex);
+        } catch (ExecutionException ex) {
+            if (ex.getCause() instanceof RuntimeException failure) {
+                throw failure;
+            }
+            if (ex.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw new IOException("Agent task failed.", ex.getCause());
         }
     }
 }

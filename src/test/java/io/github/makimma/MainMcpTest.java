@@ -25,7 +25,7 @@ class MainMcpTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Test
-    void mainKeepsMessagesAndMcpResultsAcrossCliPrompts() throws IOException {
+    void mainProcessesCliPromptsInOrderAndKeepsMcpResults() throws IOException {
         var requests = new AtomicInteger();
         var failure = new AtomicReference<Throwable>();
         var gateway = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -50,9 +50,9 @@ class MainMcpTest {
                 throw new AssertionError("Unexpected LiteLLM request.", failure.get());
             }
             assertThat(requests.get()).isEqualTo(6);
-            assertThat(output).contains(
+            assertThat(output).containsSubsequence(
                     "Could not load tools from MCP server missing. MCP returned HTTP 404.",
-                    "Echo complete", "Echo failed", "Session code: ORION-27",
+                    "Code saved", "Echo complete", "Echo failed", "Session code: ORION-27",
                     "Earlier result: MCP-ECHO: Привет из CLI");
             assertThat(output.lines().filter(line -> line.contains("MCP tools/call echo"))).hasSize(2);
         } finally {
@@ -91,6 +91,10 @@ class MainMcpTest {
                 assertThat(history).extracting(message -> message.path("role").asString()).containsExactly(
                         "user", "assistant", "user", "assistant", "tool", "assistant",
                         "user", "assistant", "tool", "assistant", "user");
+                assertThat(history.stream().filter(message -> "user".equals(message.path("role").asString())))
+                        .extracting(message -> message.path("content").asString()).containsExactly(
+                                "Remember code ORION-27", "Echo the text", "Check the error",
+                                "Recall the code and the first echo result");
                 String originalPrompt = history.getFirst().path("content").asString();
                 assertThat(originalPrompt).isEqualTo("Remember code ORION-27");
                 assertThat(history.get(1).path("content").asString()).isEqualTo("Code saved");
