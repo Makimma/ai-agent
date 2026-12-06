@@ -9,6 +9,8 @@ mcp:
       url: http://127.0.0.1:8081/mcp
 
 agent:
+  sessions:
+    directory: ./data/sessions
   context:
     window-tokens: 131072
   telegram:

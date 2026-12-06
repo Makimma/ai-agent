@@ -2,6 +2,7 @@ package io.github.makimma;
 
 import io.github.makimma.agent.AgentRunner;
 import io.github.makimma.agent.AgentTaskService;
+import io.github.makimma.agent.JsonConversationStore;
 import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.properties.ContextProperties;
@@ -52,8 +53,10 @@ public class Main {
                     new AgentsMdLoader(workspace), new SkillsMdLoader(workspace), context.getBean(ContextProperties.class));
             int queueCapacity = environment.getProperty("agent.task-queue.capacity", Integer.class, 32);
             var telegramProperties = context.getBean(TelegramProperties.class);
+            var sessionsDirectory = Path.of(environment.getProperty("agent.sessions.directory", "./data/sessions"));
+            var sessions = prompt == null ? new JsonConversationStore(sessionsDirectory, jsonMapper) : null;
             try (var telegram = prompt == null && telegramProperties.isEnabled() ? new TelegramChannel(telegramProperties) : null;
-                 var tasks = new AgentTaskService(runner, queueCapacity)) {
+                 var tasks = new AgentTaskService(runner, queueCapacity, sessions)) {
                 if (prompt == null) {
                     if (telegram != null) {
                         telegram.start(tasks, OWNER_SESSION_ID);

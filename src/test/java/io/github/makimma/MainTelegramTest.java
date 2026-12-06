@@ -5,9 +5,11 @@ import com.sun.net.httpserver.HttpServer;
 import io.github.makimma.dto.responses.ChatCompletionResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PipedInputStream;
@@ -16,6 +18,8 @@ import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,7 +42,7 @@ class MainTelegramTest {
 
     @Test
     @Timeout(45)
-    void continuesTheSameDialogueFromCliToTelegramAndBack() throws Exception {
+    void continuesTheSameDialogueFromCliToTelegramAndBackAcrossRestarts(@TempDir Path sessions) throws Exception {
         var updates = new LinkedBlockingQueue<JsonNode>();
         var telegramReplies = new LinkedBlockingQueue<Map<String, String>>();
         var requests = new AtomicInteger();
@@ -108,29 +112,28 @@ class MainTelegramTest {
              var output = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
             server.setExecutor(handlers);
             server.start();
-            System.setIn(input);
             System.setOut(output);
             try {
                 String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+                runCliOnce(baseUrl, sessions, CLI_FIRST);
+                assertThat(requests.get()).isEqualTo(1);
+
+                System.setIn(input);
                 var run = mainThread.submit(() -> {
-                    Main.main(new String[]{
-                            "--spring.config.location=optional:classpath:/telegram-test.yaml",
-                            "--llm.base-url=" + baseUrl, "--llm.master-key=telegram-test", "--llm.model=agent-model",
-                            "--spring.main.banner-mode=off", "--logging.level.root=off",
+                    runMain(baseUrl, sessions,
                             "--agent.telegram.enabled=true", "--agent.telegram.api-url=" + baseUrl,
-                            "--agent.telegram.token=" + TEST_TOKEN, "--agent.telegram.owner-id=" + OWNER_ID
-                    });
+                            "--agent.telegram.token=" + TEST_TOKEN, "--agent.telegram.owner-id=" + OWNER_ID);
                     return null;
                 });
-                writeLine(commands, CLI_FIRST);
                 var telegramReply = telegramReplies.poll(12, TimeUnit.SECONDS);
                 assertThat(telegramReply).containsEntry("chat_id", Long.toString(OWNER_ID))
                         .containsEntry("text", TELEGRAM_REPLY);
                 assertThat(updatesConfirmed.await(5, TimeUnit.SECONDS)).isTrue();
 
-                writeLine(commands, CLI_LAST);
                 writeLine(commands, "/exit");
                 run.get(12, TimeUnit.SECONDS);
+                assertThat(requests.get()).isEqualTo(2);
+                runCliOnce(baseUrl, sessions, CLI_LAST);
                 assertThat(captured.toString(StandardCharsets.UTF_8))
                         .containsSubsequence("CLI code saved.", "Telegram code is TG-28F1.");
                 assertThat(captured.toString(StandardCharsets.UTF_8)).doesNotContain(TELEGRAM_REPLY);
@@ -144,6 +147,19 @@ class MainTelegramTest {
             System.setIn(originalInput);
             System.setOut(originalOutput);
         }
+    }
+
+    private static void runCliOnce(String baseUrl, Path sessions, String prompt) throws IOException {
+        System.setIn(new ByteArrayInputStream((prompt + "\n/exit\n").getBytes(StandardCharsets.UTF_8)));
+        runMain(baseUrl, sessions);
+    }
+
+    private static void runMain(String baseUrl, Path sessions, String... extraArguments) throws IOException {
+        var args = new ArrayList<>(List.of("--spring.config.location=optional:classpath:/telegram-test.yaml",
+                "--llm.base-url=" + baseUrl, "--llm.master-key=telegram-test", "--llm.model=agent-model",
+                "--spring.main.banner-mode=off", "--logging.level.root=off", "--agent.sessions.directory=" + sessions));
+        args.addAll(List.of(extraArguments));
+        Main.main(args.toArray(String[]::new));
     }
 
     private static String gatewayReply(JsonNode messages, int requestNumber) {

@@ -5,6 +5,7 @@ import io.github.makimma.dto.ToolCall;
 import io.github.makimma.dto.responses.ChatCompletionResponse;
 import io.github.makimma.mcp.McpTestServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -14,6 +15,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -25,7 +27,7 @@ class MainMcpTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Test
-    void mainProcessesCliPromptsInOrderAndKeepsMcpResults() throws IOException {
+    void mainRestoresCliPromptsAndMcpResultsAfterRestart(@TempDir Path sessions) throws IOException {
         var requests = new AtomicInteger();
         var failure = new AtomicReference<Throwable>();
         var gateway = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -45,7 +47,15 @@ class MainMcpTest {
         });
         gateway.start();
         try (var mcp = new McpTestServer(0, false)) {
-            String output = runMain(gateway.getAddress().getPort(), mcp);
+            int port = gateway.getAddress().getPort();
+            String output = runMain(port, mcp, sessions, """
+                    Remember code ORION-27
+                    Echo the text
+                    Check the error
+                    /exit
+                    """);
+            assertThat(requests.get()).isEqualTo(5);
+            output += runMain(port, mcp, sessions, "Recall the code and the first echo result\n/exit\n");
             if (failure.get() != null) {
                 throw new AssertionError("Unexpected LiteLLM request.", failure.get());
             }
@@ -127,25 +137,19 @@ class MainMcpTest {
         return new ChatCompletionResponse(List.of(new ChatCompletionResponse.Choice(message)));
     }
 
-    private static String runMain(int gatewayPort, McpTestServer mcp) throws IOException {
+    private static String runMain(int gatewayPort, McpTestServer mcp, Path sessions, String input) throws IOException {
         var originalInput = System.in;
         var originalOutput = System.out;
         var originalError = System.err;
         var captured = new ByteArrayOutputStream();
         try (var output = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
-            var input = """
-                    Remember code ORION-27
-                    Echo the text
-                    Check the error
-                    Recall the code and the first echo result
-                    /exit
-                    """;
             System.setIn(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
             System.setOut(output);
             System.setErr(output);
             Main.main(new String[]{
                     "--llm.base-url=http://127.0.0.1:" + gatewayPort, "--llm.master-key=mcp-integration-test",
                     "--llm.model=agent-model", "--spring.main.banner-mode=off", "--logging.level.root=off",
+                    "--agent.sessions.directory=" + sessions,
                     "--mcp.servers.test.url=" + mcp.endpoint(), "--mcp.servers.missing.url=" + mcp.endpoint() + "/missing"
             });
         } finally {

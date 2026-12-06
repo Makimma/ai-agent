@@ -13,6 +13,8 @@ import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -104,6 +106,41 @@ class AgentTaskServiceTest {
                     new Message("user", "First prompt"),
                     new Message("assistant", "First answer"),
                     new Message("user", "Next prompt"));
+        }
+    }
+
+    @Test
+    void savesThePendingTurnWhenStorageRecoversBeforeProcessingAnotherPrompt() throws Exception {
+        Path directory = workspace.resolve("sessions");
+        var store = new JsonConversationStore(directory, JsonMapper.builder().build());
+        var requests = new CopyOnWriteArrayList<ChatCompletionRequest>();
+        var runner = runner(request -> {
+            requests.add(request);
+            if (requests.size() == 1) {
+                try {
+                    Files.writeString(directory, "Temporarily blocks the session directory");
+                } catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
+                }
+                return reply("First answer");
+            }
+            assertThat(store.load("owner").copyMessages()).containsExactly(
+                    new Message("user", "First prompt"), new Message("assistant", "First answer"));
+            return reply("Second answer");
+        });
+
+        try (var tasks = new AgentTaskService(runner, 2, store)) {
+            var first = tasks.submit("owner", "First prompt");
+            assertThatThrownBy(() -> first.result().toCompletableFuture().get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class).hasRootCauseInstanceOf(IOException.class);
+            Files.delete(directory);
+
+            var second = tasks.submit("owner", "Second prompt");
+            assertThat(second.result().toCompletableFuture().get(5, TimeUnit.SECONDS)).isEqualTo("Second answer");
+            assertThat(requests).hasSize(2);
+            assertThat(store.load("owner").copyMessages()).containsExactly(
+                    new Message("user", "First prompt"), new Message("assistant", "First answer"),
+                    new Message("user", "Second prompt"), new Message("assistant", "Second answer"));
         }
     }
 
