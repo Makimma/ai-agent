@@ -5,12 +5,16 @@ import io.github.makimma.dto.ToolCall;
 import io.github.makimma.dto.requests.ChatCompletionRequest.FunctionTool;
 import io.github.makimma.dto.requests.ChatCompletionRequest.Message;
 import io.github.makimma.exceptions.LlmClientException;
+import io.github.makimma.observability.AgentObservations;
 import io.github.makimma.properties.ContextProperties;
 import io.github.makimma.tools.Tool;
 import io.github.makimma.tools.ToolResult;
 import io.github.makimma.tools.impl.AgentsMdLoader;
 import io.github.makimma.tools.impl.AgentsMdLoader.Instruction;
+import io.github.makimma.tools.impl.McpTool;
 import io.github.makimma.tools.impl.SkillsMdLoader;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -40,6 +44,7 @@ public final class AgentRunner {
     private final int maxToolRounds;
     private final AgentsMdLoader agentsMdLoader;
     private final SkillsMdLoader skillsMdLoader;
+    private final ObservationRegistry observations;
 
     public AgentRunner(LlmClient client, String model, JsonMapper jsonMapper, List<Tool> tools, int maxToolRounds,
                        AgentsMdLoader agentsMdLoader, SkillsMdLoader skillsMdLoader) {
@@ -48,6 +53,13 @@ public final class AgentRunner {
 
     public AgentRunner(LlmClient client, String model, JsonMapper jsonMapper, List<Tool> tools, int maxToolRounds,
                        AgentsMdLoader agentsMdLoader, SkillsMdLoader skillsMdLoader, ContextProperties contextProperties) {
+        this(client, model, jsonMapper, tools, maxToolRounds, agentsMdLoader, skillsMdLoader, contextProperties,
+                ObservationRegistry.NOOP);
+    }
+
+    public AgentRunner(LlmClient client, String model, JsonMapper jsonMapper, List<Tool> tools, int maxToolRounds,
+                       AgentsMdLoader agentsMdLoader, SkillsMdLoader skillsMdLoader, ContextProperties contextProperties,
+                       ObservationRegistry observations) {
         if (maxToolRounds < 1) {
             throw new IllegalArgumentException("The maximum number of tool rounds must be at least one.");
         }
@@ -59,6 +71,7 @@ public final class AgentRunner {
         this.maxToolRounds = maxToolRounds;
         this.agentsMdLoader = agentsMdLoader;
         this.skillsMdLoader = skillsMdLoader;
+        this.observations = observations;
 
         var registry = new HashMap<String, Tool>();
         var toolDefinitions = new ArrayList<FunctionTool>();
@@ -132,7 +145,7 @@ public final class AgentRunner {
             var nextInstructions = new LinkedHashMap<Path, Instruction>();
             rootInstruction.ifPresent(instruction -> nextInstructions.put(instruction.source(), instruction));
             for (var call : calls) {
-                var result = executeTool(call, activeInstructions, nextInstructions);
+                var result = observeTool(call, activeInstructions, nextInstructions);
                 String content = result.success() ? result.content() : "Error: " + result.content();
                 roundMessages.add(new Message("tool", content, null, call.id()));
             }
@@ -150,6 +163,28 @@ public final class AgentRunner {
                 throw new LlmClientException("LiteLLM repeated a tool call ID.");
             }
         }
+    }
+
+    private ToolResult observeTool(ToolCall call, List<Instruction> activeInstructions,
+                                   Map<Path, Instruction> nextInstructions) {
+        var function = call.function();
+        String name = function == null ? null : function.name();
+        Tool tool = name == null ? null : toolsByName.get(name);
+        var observation = Observation.createNotStarted("agent.tool", observations)
+                .lowCardinalityKeyValue("tool.name", tool == null ? "unknown" : name)
+                .lowCardinalityKeyValue("tool.kind", tool instanceof McpTool ? "mcp" : "local");
+        if (call.id().matches("[A-Za-z0-9_-]{1,128}")) {
+            observation.highCardinalityKeyValue("tool.call_id", call.id());
+        }
+        return AgentObservations.record(observation, () -> {
+            var result = executeTool(call, activeInstructions, nextInstructions);
+            if (result.success()) {
+                observation.lowCardinalityKeyValue("outcome", "success");
+            } else {
+                AgentObservations.fail(observation, "tool_failure");
+            }
+            return result;
+        });
     }
 
     private ToolResult executeTool(ToolCall call, List<Instruction> activeInstructions,

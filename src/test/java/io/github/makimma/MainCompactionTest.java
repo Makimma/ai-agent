@@ -71,7 +71,7 @@ class MainCompactionTest {
             byte[] original = Files.readAllBytes(snapshot);
             String rejected = runMain(port, sessions, RECALL.stripTrailing());
             assertThat(requests.get()).isEqualTo(3);
-            assertThat(rejected).contains("The LiteLLM budget is exhausted.");
+            assertThat(rejected).contains("The LiteLLM budget is exhausted.", "\"error_type\":\"budget_exceeded\"");
             assertThat(Files.readAllBytes(snapshot)).isEqualTo(original);
 
             output += runMain(port, sessions, RECALL.stripTrailing());
@@ -82,6 +82,7 @@ class MainCompactionTest {
             assertThat(requests.get()).isEqualTo(6);
             assertThat(output).contains("Code saved.", "Task saved.", "The code is ORION-27.", "Restored ORION-27.");
             assertThat(output).contains("\"model_alias\":\"compaction-model\"", "\"model_alias\":\"agent-model\"",
+                    "\"operation\":\"compaction\"",
                     "\"prompt_tokens\":22", "\"completion_tokens\":4", "\"total_tokens\":26");
         } finally {
             gateway.stop(0);

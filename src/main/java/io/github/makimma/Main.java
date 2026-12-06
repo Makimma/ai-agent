@@ -23,6 +23,7 @@ import io.github.makimma.tools.impl.MemorySearchTool;
 import io.github.makimma.tools.impl.ReadFileTool;
 import io.github.makimma.tools.impl.ShellCommandTool;
 import io.github.makimma.tools.impl.SkillsMdLoader;
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
@@ -49,6 +50,7 @@ public class Main {
             var client = context.getBean(LlmClient.class);
             var model = context.getBean(LlmProperties.class).getModel();
             var jsonMapper = context.getBean(JsonMapper.class);
+            var observations = context.getBean(ObservationRegistry.class);
             var workspace = Path.of(".");
             var tools = new ArrayList<Tool>(List.of(
                     new ReadFileTool(workspace), new ListTreeTool(workspace), new EditFileTool(workspace)));
@@ -63,13 +65,14 @@ public class Main {
             }
             int maxToolRounds = environment.getProperty("agent.max-tool-rounds", Integer.class, 8);
             var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds,
-                    new AgentsMdLoader(workspace), new SkillsMdLoader(workspace), context.getBean(ContextProperties.class));
+                    new AgentsMdLoader(workspace), new SkillsMdLoader(workspace),
+                    context.getBean(ContextProperties.class), observations);
             int queueCapacity = environment.getProperty("agent.task-queue.capacity", Integer.class, 32);
             var telegramProperties = context.getBean(TelegramProperties.class);
             var sessionsDirectory = Path.of(environment.getProperty("agent.sessions.directory", "./data/sessions"));
             var sessions = prompt == null ? new JsonConversationStore(sessionsDirectory, jsonMapper) : null;
             try (var telegram = prompt == null && telegramProperties.isEnabled() ? new TelegramChannel(telegramProperties) : null;
-                 var tasks = new AgentTaskService(runner, queueCapacity, sessions)) {
+                 var tasks = new AgentTaskService(runner, queueCapacity, sessions, observations)) {
                 if (prompt == null) {
                     if (telegram != null) {
                         telegram.start(tasks, OWNER_SESSION_ID);

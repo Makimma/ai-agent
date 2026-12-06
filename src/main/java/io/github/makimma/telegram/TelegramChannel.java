@@ -78,7 +78,7 @@ public final class TelegramChannel implements AutoCloseable {
                 continue;
             }
             try {
-                tasks.submit(sessionId, text).result().whenCompleteAsync((answer, failure) ->
+                tasks.submit(sessionId, text, AgentTaskService.Channel.TELEGRAM).result().whenCompleteAsync((answer, failure) ->
                         send(chatId, failure == null ? answer : failureMessage(failure)), replies);
             } catch (IllegalStateException ex) {
                 replies.execute(() -> send(chatId, "Очередь агента сейчас недоступна. Попробуй ещё раз."));

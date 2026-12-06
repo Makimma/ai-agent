@@ -2,6 +2,8 @@ services:
   litellm:
     image: ghcr.io/berriai/litellm:v1.110.4
     depends_on:
+      jaeger:
+        condition: service_started
       ollama:
         condition: service_started
       postgres:
@@ -15,12 +17,22 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY}
       LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?Set LITELLM_SALT_KEY}
       DATABASE_URL: postgresql://litellm:${LITELLM_POSTGRES_PASSWORD:?Set LITELLM_POSTGRES_PASSWORD}@postgres:5432/litellm
+      OTEL_EXPORTER: otlp_http
+      OTEL_ENDPOINT: http://jaeger:4318/v1/traces
+      OTEL_SERVICE_NAME: litellm
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: NO_CONTENT
     command: ["--config", "/app/config.yaml", "--port", "4000"]
 
   ollama:
     image: ollama/ollama:0.40.18
     volumes:
       - ollama-models:/root/.ollama
+
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"
 
   postgres:
     image: postgres:17-alpine

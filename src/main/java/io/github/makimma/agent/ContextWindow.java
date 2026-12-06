@@ -91,7 +91,7 @@ final class ContextWindow {
             request = summaryRequest(session.summary(), List.of(shortened));
         }
 
-        var choice = client.complete(request).choices().getFirst();
+        var choice = client.summarize(request).choices().getFirst();
         if (choice == null || choice.message() == null) {
             throw new LlmClientException("LiteLLM returned no conversation summary.");
         }

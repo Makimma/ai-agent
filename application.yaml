@@ -3,6 +3,20 @@ logging:
     format:
       console: logstash
 
+spring:
+  application:
+    name: ai-agent
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://127.0.0.1:4318/v1/traces}
+
 llm:
   base-url: http://localhost:4000
   model: agent-model

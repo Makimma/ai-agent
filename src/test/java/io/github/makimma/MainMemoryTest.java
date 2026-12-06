@@ -51,6 +51,8 @@ class MainMemoryTest {
     void findsTheTelegramFactInANewCliSessionAfterRestart(@TempDir Path temp) throws Exception {
         var chatRequests = new CopyOnWriteArrayList<JsonNode>();
         var embeddingInputs = new CopyOnWriteArrayList<String>();
+        var chatTraceParents = new CopyOnWriteArrayList<String>();
+        var embeddingTraceParents = new CopyOnWriteArrayList<String>();
         var telegramReplies = new LinkedBlockingQueue<String>();
         var delivered = new AtomicBoolean();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -58,6 +60,8 @@ class MainMemoryTest {
             try (exchange) {
                 var request = JSON.readTree(exchange.getRequestBody());
                 chatRequests.add(request);
+                chatTraceParents.add(exchange.getRequestHeaders().getFirst("traceparent"));
+                exchange.getResponseHeaders().set("x-litellm-call-id", "chat-" + chatRequests.size());
                 respond(exchange, 200, chatReply(chatRequests.size(), request.path("messages")));
             }
         });
@@ -66,6 +70,8 @@ class MainMemoryTest {
                 var request = JSON.readTree(exchange.getRequestBody());
                 String input = request.path("input").asString();
                 embeddingInputs.add(input);
+                embeddingTraceParents.add(exchange.getRequestHeaders().getFirst("traceparent"));
+                exchange.getResponseHeaders().set("x-litellm-call-id", "embed-" + embeddingInputs.size());
                 if (!MODEL.equals(request.path("model").asString())
                         || !"Bearer main-memory-test".equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
                     respond(exchange, 400, Map.of("error", "Unexpected embedding route or key"));
@@ -135,7 +141,8 @@ class MainMemoryTest {
                 System.setOut(output);
                 runMain(baseUrl, memory, cliSessions);
                 assertThat(captured.toString(StandardCharsets.UTF_8)).contains(FACT, "\"operation\":\"embedding\"",
-                        "\"model_alias\":\"" + MODEL + "\"", "\"prompt_tokens\":9", "\"completion_tokens\":0");
+                        "\"model_alias\":\"" + MODEL + "\"", "\"prompt_tokens\":9", "\"completion_tokens\":0",
+                        "\"litellm_call_id\":\"embed-4\"", "\"taskId\":", "\"traceId\":");
             } finally {
                 server.stop(0);
             }
@@ -146,6 +153,13 @@ class MainMemoryTest {
 
         assertThat(embeddingInputs).containsExactly(OTHER_FACT, FACT, FAILED_FACT, SEARCH_QUERY);
         assertThat(chatRequests).hasSize(4);
+        var chatTraceIds = chatTraceParents.stream().map(MainMemoryTest::traceId).toList();
+        String telegramTraceId = chatTraceIds.get(0);
+        String cliTraceId = chatTraceIds.get(2);
+        assertThat(telegramTraceId).isNotEqualTo(cliTraceId);
+        assertThat(chatTraceIds).containsExactly(telegramTraceId, telegramTraceId, cliTraceId, cliTraceId);
+        assertThat(embeddingTraceParents.stream().map(MainMemoryTest::traceId))
+                .containsExactly(telegramTraceId, telegramTraceId, telegramTraceId, cliTraceId);
         var toolNames = chatRequests.getFirst().path("tools").valueStream()
                 .map(tool -> tool.path("function").path("name").asString());
         assertThat(toolNames).contains("memory_save", "memory_search");
@@ -168,11 +182,17 @@ class MainMemoryTest {
         assertThat(matches.get(0).path("score").asDouble()).isGreaterThan(matches.get(1).path("score").asDouble());
     }
 
+    private static String traceId(String traceParent) {
+        assertThat(traceParent).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f][13579bdf]");
+        return traceParent.split("-")[1];
+    }
+
     private static void runMain(String baseUrl, Path memory, Path sessions, String... extraArguments) throws IOException {
         var arguments = new ArrayList<>(List.of("--spring.config.location=optional:classpath:/memory-test.yaml",
                 "--llm.base-url=" + baseUrl, "--llm.api-key=main-memory-test", "--llm.model=agent-model",
                 "--logging.structured.format.console=logstash",
                 "--logging.level.io.github.makimma.clients.llm.LiteLlmResponses=info",
+                "--management.tracing.sampling.probability=1.0", "--management.tracing.export.otlp.enabled=false",
                 "--spring.main.banner-mode=off", "--logging.level.root=off", "--agent.sessions.directory=" + sessions,
                 "--agent.memory.enabled=true", "--agent.memory.directory=" + memory, "--agent.memory.embedding-model=" + MODEL));
         arguments.addAll(List.of(extraArguments));
