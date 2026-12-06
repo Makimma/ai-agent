@@ -7,7 +7,7 @@ import io.github.makimma.clients.mcp.McpClient;
 import io.github.makimma.configuration.McpConfiguration;
 import io.github.makimma.exceptions.McpClientException;
 import io.github.makimma.tools.ToolResult;
-import io.github.makimma.tools.impl.McpTool;
+import io.github.makimma.tools.mcp.McpTool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;

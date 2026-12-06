@@ -1,8 +1,8 @@
 package io.github.makimma.agent;
 
 import io.github.makimma.dto.requests.ChatCompletionRequest.Message;
-import io.github.makimma.tools.impl.AgentsMdLoader.Instruction;
-import io.github.makimma.tools.impl.SkillsMdLoader.Skill;
+import io.github.makimma.tools.workspace.AgentsMdLoader.Instruction;
+import io.github.makimma.tools.workspace.SkillsMdLoader.Skill;
 import tools.jackson.databind.ObjectWriter;
 import tools.jackson.databind.json.JsonMapper;
 

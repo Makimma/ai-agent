@@ -1,6 +1,6 @@
-package io.github.makimma.tools.impl;
+package io.github.makimma.tools.workspace;
 
-import io.github.makimma.tools.impl.SkillsMdLoader.Skill;
+import io.github.makimma.tools.workspace.SkillsMdLoader.Skill;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

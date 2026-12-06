@@ -1,4 +1,4 @@
-package io.github.makimma.tools.impl;
+package io.github.makimma.tools.memory;
 
 import io.github.makimma.exceptions.LlmClientException;
 import io.github.makimma.memory.MemoryService;

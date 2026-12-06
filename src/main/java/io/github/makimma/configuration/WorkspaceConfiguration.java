@@ -1,10 +1,10 @@
 package io.github.makimma.configuration;
 
-import io.github.makimma.tools.impl.AgentsMdLoader;
-import io.github.makimma.tools.impl.EditFileTool;
-import io.github.makimma.tools.impl.ListTreeTool;
-import io.github.makimma.tools.impl.ReadFileTool;
-import io.github.makimma.tools.impl.SkillsMdLoader;
+import io.github.makimma.tools.workspace.AgentsMdLoader;
+import io.github.makimma.tools.workspace.EditFileTool;
+import io.github.makimma.tools.workspace.ListTreeTool;
+import io.github.makimma.tools.workspace.ReadFileTool;
+import io.github.makimma.tools.workspace.SkillsMdLoader;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 

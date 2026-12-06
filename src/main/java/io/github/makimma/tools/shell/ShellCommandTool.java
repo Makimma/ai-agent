@@ -1,4 +1,4 @@
-package io.github.makimma.tools.impl;
+package io.github.makimma.tools.shell;
 
 import io.github.makimma.properties.ShellProperties;
 import io.github.makimma.shell.DockerShellRunner;

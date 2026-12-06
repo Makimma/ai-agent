@@ -1,4 +1,4 @@
-package io.github.makimma.tools.impl;
+package io.github.makimma.tools.mcp;
 
 import io.github.makimma.clients.mcp.McpApi;
 import io.github.makimma.clients.mcp.McpClient;

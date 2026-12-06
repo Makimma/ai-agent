@@ -1,4 +1,4 @@
-package io.github.makimma.tools.impl;
+package io.github.makimma.tools.workspace;
 
 import java.io.IOException;
 import java.nio.file.Files;

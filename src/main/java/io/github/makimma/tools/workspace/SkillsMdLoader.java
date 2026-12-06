@@ -1,4 +1,4 @@
-package io.github.makimma.tools.impl;
+package io.github.makimma.tools.workspace;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
