@@ -3,10 +3,14 @@ package io.github.makimma;
 import io.github.makimma.agent.AgentRunner;
 import io.github.makimma.agent.AgentTaskService;
 import io.github.makimma.agent.JsonConversationStore;
+import io.github.makimma.clients.llm.EmbeddingClient;
 import io.github.makimma.clients.llm.LlmClient;
 import io.github.makimma.exceptions.LlmClientException;
+import io.github.makimma.memory.JsonMemoryStore;
+import io.github.makimma.memory.MemoryService;
 import io.github.makimma.properties.ContextProperties;
 import io.github.makimma.properties.LlmProperties;
+import io.github.makimma.properties.MemoryProperties;
 import io.github.makimma.properties.TelegramProperties;
 import io.github.makimma.telegram.TelegramChannel;
 import io.github.makimma.tools.Tool;
@@ -14,6 +18,8 @@ import io.github.makimma.tools.impl.AgentsMdLoader;
 import io.github.makimma.tools.impl.EditFileTool;
 import io.github.makimma.tools.impl.ListTreeTool;
 import io.github.makimma.tools.impl.McpToolLoader;
+import io.github.makimma.tools.impl.MemorySaveTool;
+import io.github.makimma.tools.impl.MemorySearchTool;
 import io.github.makimma.tools.impl.ReadFileTool;
 import io.github.makimma.tools.impl.ShellCommandTool;
 import io.github.makimma.tools.impl.SkillsMdLoader;
@@ -48,6 +54,13 @@ public class Main {
                     new ReadFileTool(workspace), new ListTreeTool(workspace), new EditFileTool(workspace)));
             context.getBeanProvider(ShellCommandTool.class).ifAvailable(tools::add);
             context.getBean(McpToolLoader.class).addTo(tools);
+            var memoryProperties = context.getBean(MemoryProperties.class);
+            if (memoryProperties.enabled()) {
+                var store = new JsonMemoryStore(memoryProperties.directory(), jsonMapper);
+                var memory = new MemoryService(store, context.getBean(EmbeddingClient.class), memoryProperties.embeddingModel());
+                tools.add(new MemorySaveTool(memory, jsonMapper));
+                tools.add(new MemorySearchTool(memory, jsonMapper));
+            }
             int maxToolRounds = environment.getProperty("agent.max-tool-rounds", Integer.class, 8);
             var runner = new AgentRunner(client, model, jsonMapper, tools, maxToolRounds,
                     new AgentsMdLoader(workspace), new SkillsMdLoader(workspace), context.getBean(ContextProperties.class));

@@ -1,6 +1,7 @@
 package io.github.makimma.agent;
 
 import io.github.makimma.agent.ConversationSession.Snapshot;
+import io.github.makimma.storage.AtomicFiles;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectReader;
@@ -12,8 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -47,21 +46,7 @@ public final class JsonConversationStore {
     void save(String sessionId, ConversationSession session) {
         Path path = snapshotPath(sessionId);
         try {
-            byte[] data = jsonMapper.writeValueAsBytes(session.snapshot());
-            Files.createDirectories(directory);
-            Path temporary = Files.createTempFile(directory, ".session-", ".tmp");
-            try {
-                Files.write(temporary, data, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING,
-                        StandardOpenOption.SYNC);
-                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException | RuntimeException ex) {
-                try {
-                    Files.deleteIfExists(temporary);
-                } catch (IOException cleanupFailure) {
-                    ex.addSuppressed(cleanupFailure);
-                }
-                throw ex;
-            }
+            AtomicFiles.write(path, jsonMapper.writeValueAsBytes(session.snapshot()));
             session.markSaved();
         } catch (IOException | JacksonException ex) {
             throw new IllegalStateException("Could not save conversation history to " + path + ".", ex);

@@ -1,6 +1,7 @@
 package io.github.makimma.configuration;
 
 import io.github.makimma.clients.llm.LiteLlmApi;
+import io.github.makimma.clients.llm.LiteLlmEmbeddingApi;
 import io.github.makimma.properties.LlmProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,10 +21,19 @@ public class LlmConfiguration {
     }
 
     @Bean
-    public LiteLlmApi liteLlmApi(RestClient liteLlmRestClient) {
+    public HttpServiceProxyFactory liteLlmProxyFactory(RestClient llmRestClient) {
         return HttpServiceProxyFactory
-                .builderFor(RestClientAdapter.create(liteLlmRestClient))
-                .build()
-                .createClient(LiteLlmApi.class);
+                .builderFor(RestClientAdapter.create(llmRestClient))
+                .build();
+    }
+
+    @Bean
+    public LiteLlmApi liteLlmApi(HttpServiceProxyFactory liteLlmProxyFactory) {
+        return liteLlmProxyFactory.createClient(LiteLlmApi.class);
+    }
+
+    @Bean
+    public LiteLlmEmbeddingApi liteLlmEmbeddingApi(HttpServiceProxyFactory liteLlmProxyFactory) {
+        return liteLlmProxyFactory.createClient(LiteLlmEmbeddingApi.class);
     }
 }

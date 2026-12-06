@@ -1,6 +1,8 @@
 services:
   litellm:
     image: ghcr.io/berriai/litellm:v1.110.4
+    depends_on:
+      - ollama
     ports:
       - "127.0.0.1:4000:4000"
     volumes:
@@ -9,3 +11,11 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:?Set GROQ_API_KEY}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY}
     command: ["--config", "/app/config.yaml", "--port", "4000"]
+
+  ollama:
+    image: ollama/ollama:0.40.18
+    volumes:
+      - ollama-models:/root/.ollama
+
+volumes:
+  ollama-models:

@@ -3,6 +3,12 @@ model_list:
     litellm_params:
       model:  groq/openai/gpt-oss-20b
       api_key: os.environ/GROQ_API_KEY
+  - model_name: memory-embedding
+    litellm_params:
+      model: ollama/qwen3-embedding:0.6b
+      api_base: http://ollama:11434
+    model_info:
+      mode: embedding
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

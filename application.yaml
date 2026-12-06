@@ -11,6 +11,10 @@ mcp:
 agent:
   sessions:
     directory: ./data/sessions
+  memory:
+    enabled: false
+    directory: ./data/memory
+    embedding-model: memory-embedding
   context:
     window-tokens: 131072
   telegram:
